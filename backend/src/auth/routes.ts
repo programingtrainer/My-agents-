@@ -79,7 +79,9 @@ async function readCredentials(request: Request): Promise<{ email: string; passw
     const password = body.password;
     if (email.length < 5 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
     if (password.length < 12 || password.length > 128) return null;
-    return { email, password };
+    const setupCode = typeof body.setupCode === "string" ? body.setupCode : undefined;
+    if (setupCode !== undefined && setupCode.length > 256) return null;
+    return { email, password, setupCode };
   } catch {
     return null;
   }
