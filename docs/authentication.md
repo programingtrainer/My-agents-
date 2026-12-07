@@ -57,3 +57,11 @@ The save request accepts JSON with provider and apiKey and requires a valid bear
 Configure USER_KEYS_ENCRYPTION_KEY as a Worker secret containing Base64 for exactly 32 cryptographically random bytes before enabling save operations. Never put it in Git, Android resources, or chat. The encryption helper binds ciphertext to both the authenticated account ID and provider.
 
 These endpoints have been committed but cannot run until D1 is created, bound, and migrated, and the encryption secret is configured.
+
+
+## Android client
+- The app now includes sign-in, account registration, one-time Boss setup, and a provider-key settings screen.
+- Session bearer tokens are encrypted at rest with an AES-GCM key held by Android Keystore.
+- The app sends requests only over HTTPS and does not contain provider credentials.
+- Configure the Worker base URL at Android build time with Gradle property API_BASE_URL, for example: ./gradlew assembleDebug -PAPI_BASE_URL=https://your-worker.your-subdomain.workers.dev
+- The default URL is a deliberate placeholder until the Worker is deployed.
