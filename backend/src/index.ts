@@ -1,7 +1,10 @@
 import { AGENTS } from "./agents/registry";
+import { handleAuth, requireUser } from "./auth/routes";
 
 export interface Env {
   APP_ENV: string;
+  DB?: D1Database;
+  BOSS_SETUP_CODE?: string;
 }
 
 const json = (data: unknown, status = 200): Response => new Response(JSON.stringify(data), {
@@ -17,17 +20,29 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
+    if (url.pathname.startsWith("/v1/auth/")) {
+      const authResponse = await handleAuth(request, env, url.pathname);
+      if (authResponse) return authResponse;
+    }
+
     if (request.method === "GET" && url.pathname === "/health") {
       return json({ ok: true, service: "my-agents-api", environment: env.APP_ENV });
     }
 
-    // Provider credentials are account-scoped. This public endpoint intentionally
-    // reports capabilities only; account-specific status requires authentication.
     if (request.method === "GET" && url.pathname === "/v1/providers/status") {
+      const user = await requireUser(request, env);
+      if (!user) return json({ error: "Authentication required" }, 401);
+      if (!env.DB) return json({ error: "Database is not configured" }, 503);
+      const rows = await env.DB.prepare(
+        "SELECT provider FROM user_provider_keys WHERE user_id = ?"
+      ).bind(user.id).all<{ provider: string }>();
+      const configured = new Set((rows.results || []).map((row) => row.provider));
       return json({
-        scope: "per-user",
-        requiresAuthentication: true,
-        supportedProviders: ["openai", "gemini", "groq"]
+        providers: {
+          openai: configured.has("openai"),
+          gemini: configured.has("gemini"),
+          groq: configured.has("groq")
+        }
       });
     }
 
