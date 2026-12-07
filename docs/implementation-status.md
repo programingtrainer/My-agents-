@@ -14,7 +14,7 @@
 ## Not implemented or deployed yet
 - D1 database creation, binding, and migrations have not been applied to a live database.
 - BOSS_SETUP_CODE secret has not been configured.
-- Authenticated add, replace, test, and delete endpoints for provider keys.
+- Authenticated save/replace and delete endpoints for provider keys; provider-key status is account-scoped. A live provider connectivity test is still pending.
 - Android registration/login screens and secure session storage.
 - Android provider-keys settings screen and secure API integration.
 - Provider request routing using the authenticated user's decrypted key.
