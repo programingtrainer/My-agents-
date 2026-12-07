@@ -10,11 +10,12 @@
 - Passwords are salted and hashed with PBKDF2-HMAC-SHA-256; only opaque session-token hashes are stored in D1.
 - Login failures are throttled by a hash of normalized email and Cloudflare client IP.
 - Provider status now requires an authenticated session and queries only the signed-in user's rows.
+- Authenticated save/replace and delete endpoints for per-user provider keys; keys are encrypted before storage and never returned to clients.
 
 ## Not implemented or deployed yet
 - D1 database creation, binding, and migrations have not been applied to a live database.
 - BOSS_SETUP_CODE secret has not been configured.
-- Authenticated save/replace and delete endpoints for provider keys; provider-key status is account-scoped. A live provider connectivity test is still pending.
+- A live provider connectivity test is still pending.
 - Android registration/login screens and secure session storage.
 - Android provider-keys settings screen and secure API integration.
 - Provider request routing using the authenticated user's decrypted key.
