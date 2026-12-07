@@ -20,7 +20,7 @@ import com.myagents.data.SessionStore
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-private enum class AppScreen { LOGIN, REGISTER, BOSS_SETUP, DASHBOARD, PROVIDER_KEYS }
+private enum class AppScreen { LOGIN, REGISTER, PASSCODE_LOGIN, DASHBOARD, PROVIDER_KEYS }
 private data class Center(val title: String, val subtitle: String, val count: String)
 
 private val pageBackground = Color(0xFF070B14)
@@ -75,17 +75,17 @@ fun MyAgentsApp() {
         when (screen) {
             AppScreen.LOGIN -> AuthPanel(
                 title = "Sign in",
-                description = "Sign in to your personal MY AGENTS workspace.",
+                description = "Sign in to your personal MY AGENTS workspace. Create accounts and Boss Passcodes on the MY AGENTS website.",
                 busy = busy,
                 message = message,
                 onSubmit = { email, password, _ ->
                     runAuth("/v1/auth/login", JSONObject().put("email", email).put("password", password))
                 },
                 primaryLabel = "Sign in",
-                secondaryLabel = "Create account",
-                onSecondary = { message = null; screen = AppScreen.REGISTER },
-                extraLabel = "First-time Boss setup",
-                onExtra = { message = null; screen = AppScreen.BOSS_SETUP }
+                secondaryLabel = "Back",
+                onSecondary = { message = null; screen = AppScreen.LOGIN },
+                extraLabel = "Sign in with Boss Passcode",
+                onExtra = { message = null; screen = AppScreen.PASSCODE_LOGIN }
             )
             AppScreen.REGISTER -> AuthPanel(
                 title = "Create account",
@@ -99,21 +99,13 @@ fun MyAgentsApp() {
                 secondaryLabel = "Back to sign in",
                 onSecondary = { message = null; screen = AppScreen.LOGIN }
             )
-            AppScreen.BOSS_SETUP -> AuthPanel(
-                title = "Boss initialization",
-                description = "Creates the single Boss account. The setup code is configured privately on the Worker.",
+            AppScreen.PASSCODE_LOGIN -> PasscodeLoginPanel(
                 busy = busy,
                 message = message,
-                showSetupCode = true,
-                onSubmit = { email, password, setupCode ->
-                    runAuth(
-                        "/v1/auth/bootstrap-boss",
-                        JSONObject().put("email", email).put("password", password).put("setupCode", setupCode)
-                    )
+                onSubmit = { passcode ->
+                    runAuth("/v1/boss-passcode/login", JSONObject().put("passcode", passcode))
                 },
-                primaryLabel = "Initialize Boss",
-                secondaryLabel = "Back to sign in",
-                onSecondary = { message = null; screen = AppScreen.LOGIN }
+                onBack = { message = null; screen = AppScreen.LOGIN }
             )
             AppScreen.DASHBOARD -> DashboardScreen(
                 onProviderKeys = { message = null; screen = AppScreen.PROVIDER_KEYS },
@@ -133,6 +125,51 @@ fun MyAgentsApp() {
                 token = token.orEmpty(),
                 onBack = { screen = AppScreen.DASHBOARD }
             )
+        }
+    }
+}
+
+@Composable
+private fun PasscodeLoginPanel(
+    busy: Boolean,
+    message: String?,
+    onSubmit: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    var passcode by remember { mutableStateOf("") }
+    Column(
+        Modifier.fillMaxWidth().fillMaxHeight().verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Card(colors = CardDefaults.cardColors(containerColor = panelBackground)) {
+            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Boss Passcode", color = Color.White, style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    "Enter the unique code you generated in your MY AGENTS website dashboard.",
+                    color = muted,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                OutlinedTextField(
+                    value = passcode,
+                    onValueChange = { passcode = it.uppercase().filter { ch -> ch.isLetterOrDigit() || ch == '-' }.take(26) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Boss Passcode") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true
+                )
+                if (message != null) Text(message, color = Color(0xFFFF8A80))
+                Button(
+                    onClick = { onSubmit(passcode) },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !busy && passcode.isNotBlank()
+                ) {
+                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Text("Enter MY AGENTS")
+                }
+                TextButton(onClick = onBack, modifier = Modifier.fillMaxWidth(), enabled = !busy) {
+                    Text("Back to sign in")
+                }
+            }
         }
     }
 }
