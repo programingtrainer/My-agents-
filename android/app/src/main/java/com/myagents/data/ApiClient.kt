@@ -1,7 +1,6 @@
 package com.myagents.data
 
 import com.myagents.BuildConfig
-import com.myagents.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
