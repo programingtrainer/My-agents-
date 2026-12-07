@@ -3,33 +3,37 @@
 ## Completed foundation
 - Native Android app scaffold using Kotlin and Jetpack Compose.
 - Cyber Command dark theme and initial dashboard with five command centers.
-- Cloudflare Worker API with health, agent catalog, and provider capability endpoints.
+- Cloudflare Worker API with health and agent catalog endpoints.
 - 70-agent registry with approval required by default and no default tool permissions.
-- Per-user provider-key storage schema added at backend/migrations/0001_user_provider_keys.sql.
-- AES-256-GCM encryption/decryption helper added at backend/src/security/provider-keys.ts. User ID and provider are authenticated as AES-GCM additional data.
-- Public provider status endpoint no longer reports global environment API-key flags. It states that provider configuration is account-scoped and requires authentication.
+- Per-user provider-key storage schema and AES-256-GCM helper.
+- Account registration, one-time Boss bootstrap, password login, logout, and current-session endpoint added to the Worker.
+- Passwords are salted and hashed with PBKDF2-HMAC-SHA-256; only opaque session-token hashes are stored in D1.
+- Login failures are throttled by a hash of normalized email and Cloudflare client IP.
+- Provider status now requires an authenticated session and queries only the signed-in user's rows.
 
 ## Not implemented or deployed yet
-- Boss/user authentication and secure session lifecycle.
-- D1 database creation, binding, and migration execution.
-- Authenticated API routes to add, replace, test, list-status, and delete a user's provider keys.
+- D1 database creation, binding, and migrations have not been applied to a live database.
+- BOSS_SETUP_CODE secret has not been configured.
+- Authenticated add, replace, test, and delete endpoints for provider keys.
+- Android registration/login screens and secure session storage.
 - Android provider-keys settings screen and secure API integration.
 - Provider request routing using the authenticated user's decrypted key.
 - First-run setup wizard, task approvals, audit events, and reports.
 - Automated backend tests, Android build verification, and Cloudflare deployment.
 
-## Per-user credential security rules
-- A provider key belongs to exactly one authenticated user and one provider.
-- Never accept a user ID from the Android request body as the owner identity. Derive it from the verified session.
-- Never return plaintext keys, ciphertext, IVs, or encryption metadata to the Android client.
-- Encrypt provider keys with AES-256-GCM using a 12-byte random IV and authenticated additional data containing the user ID and provider.
-- Keep USER_KEYS_ENCRYPTION_KEY as a Cloudflare Worker secret. It must be a base64-encoded 32-byte key and must never be committed to Git or included in the APK.
-- Authenticate and authorize every read, write, replace, and delete operation. Do not enable credential routes before session authentication is implemented.
-- Never log provider keys, request bodies containing keys, decrypted values, or authorization headers.
+## Authentication and credential security rules
+- Derive the account ID only from the verified session. Never trust a client-supplied user ID.
+- Store password hashes and salts only; never log or return password material.
+- Store only SHA-256 hashes of random opaque session tokens. Session tokens expire after 30 days and are revoked on logout.
+- The Boss account can be bootstrapped once using the BOSS_SETUP_CODE Worker secret; there is no default Boss password in source control.
+- Set BOSS_SETUP_CODE using Wrangler secrets before using the Boss bootstrap endpoint. Do not commit it or send it in chat.
+- Login throttling is applied to repeated failures per email/IP pair. Add edge-level rate limiting before public production launch.
+- Provider keys are encrypted with AES-256-GCM and remain isolated by user ID and provider.
+- Keep USER_KEYS_ENCRYPTION_KEY as a Cloudflare Worker secret; never commit it or include it in the APK.
+- Never log provider keys, request bodies containing keys, decrypted values, passwords, or authorization headers.
 - Use prepared D1 statements with bound parameters.
-- The D1 migration has been added to the repository but has not been run against a live database.
+- D1 migrations are repository files only until explicitly applied to a configured database.
 
 ## Other security rules
 - Never put provider keys in Android resources, BuildConfig, source code, or Git.
-- Keep local secret files out of version control.
 - External actions must require explicit user approval and be logged.
