@@ -72,10 +72,10 @@ Do not put secrets in Git, Android resources, or chat. Do not commit API keys, O
 The save request accepts JSON with provider and apiKey and requires a valid bearer session. The account ID is taken from the verified session; any client-supplied user ID is ignored. The Worker encrypts the key before writing it to D1 and returns only a configured flag. The API never returns stored keys or ciphertext.
 
 ## Android client status
-- Android currently includes email/password sign-in, account registration, dashboard, and provider-key settings.
+- Android includes email/password sign-in, Boss Passcode sign-in, dashboard, and provider-key settings. The Create account action opens the MY AGENTS website, where email/password and Google registration are provided.
 - Session bearer tokens are encrypted at rest with an AES-GCM key held by Android Keystore.
 - The app sends requests only over HTTPS and does not contain provider credentials.
-- Boss Passcode login still needs to be connected in the Android UI.
+- Boss Passcode login is connected in the Android UI. The app sends the code to the Worker and stores the returned session token in Android Keystore-backed storage.
 - Configure the Worker base URL at Android build time with Gradle property `API_BASE_URL`, for example: `./gradlew assembleDebug -PAPI_BASE_URL=https://your-worker.your-subdomain.workers.dev`.
 - The default URL is a deliberate placeholder until the Worker is deployed.
 
