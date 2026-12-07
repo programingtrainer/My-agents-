@@ -8,7 +8,6 @@ import { handleUserProviderKeys } from "./providers/user-keys";
 export interface Env {
   APP_ENV: string;
   DB?: D1Database;
-  BOSS_SETUP_CODE?: string;
   USER_KEYS_ENCRYPTION_KEY?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
