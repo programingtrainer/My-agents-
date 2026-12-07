@@ -41,7 +41,7 @@ function cookieValue(request: Request, name: string): string | null {
 export async function handleGoogleAuth(request: Request, env: Env, pathname: string): Promise<Response | null> {
   if (pathname === "/v1/auth/google/start" && request.method === "GET") {
     if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_REDIRECT_URI || !env.DB) {
-      return json({ error: "Google sign-in is not configured yet" }, 503);
+      return redirect("/?google_error=not_configured");
     }
     const state = base64url(crypto.getRandomValues(new Uint8Array(32)));
     const now = Math.floor(Date.now() / 1000);
