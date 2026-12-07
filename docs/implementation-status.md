@@ -11,13 +11,14 @@
 - Login failures are throttled by a hash of normalized email and Cloudflare client IP.
 - Provider status now requires an authenticated session and queries only the signed-in user's rows.
 - Authenticated save/replace and delete endpoints for per-user provider keys; keys are encrypted before storage and never returned to clients.
+- Android sign-in, registration, one-time Boss setup, dashboard navigation, and per-user provider-key management UI added.
+- Android bearer sessions are encrypted at rest using an Android Keystore AES-GCM key; the app API client requires HTTPS.
 
 ## Not implemented or deployed yet
 - D1 database creation, binding, and migrations have not been applied to a live database.
 - BOSS_SETUP_CODE secret has not been configured.
 - A live provider connectivity test is still pending.
-- Android registration/login screens and secure session storage.
-- Android provider-keys settings screen and secure API integration.
+- Android API URL configuration and live backend connection verification.
 - Provider request routing using the authenticated user's decrypted key.
 - First-run setup wizard, task approvals, audit events, and reports.
 - Automated backend tests, Android build verification, and Cloudflare deployment.
