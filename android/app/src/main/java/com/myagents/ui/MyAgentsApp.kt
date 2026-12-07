@@ -156,7 +156,7 @@ private fun AuthPanel(
     var setupCode by remember { mutableStateOf("") }
 
     Column(
-        Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+        Modifier.fillMaxWidth().fillMaxHeight().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Card(colors = CardDefaults.cardColors(containerColor = panelBackground)) {
