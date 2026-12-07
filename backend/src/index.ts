@@ -1,10 +1,12 @@
 import { AGENTS } from "./agents/registry";
 import { handleAuth, requireUser } from "./auth/routes";
+import { handleUserProviderKeys } from "./providers/user-keys";
 
 export interface Env {
   APP_ENV: string;
   DB?: D1Database;
   BOSS_SETUP_CODE?: string;
+  USER_KEYS_ENCRYPTION_KEY?: string;
 }
 
 const json = (data: unknown, status = 200): Response => new Response(JSON.stringify(data), {
@@ -23,6 +25,11 @@ export default {
     if (url.pathname.startsWith("/v1/auth/")) {
       const authResponse = await handleAuth(request, env, url.pathname);
       if (authResponse) return authResponse;
+    }
+
+    if (url.pathname.startsWith("/v1/providers/keys")) {
+      const keyResponse = await handleUserProviderKeys(request, env, url.pathname);
+      if (keyResponse) return keyResponse;
     }
 
     if (request.method === "GET" && url.pathname === "/health") {
