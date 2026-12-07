@@ -69,7 +69,7 @@ function json(data: unknown, status = 200): Response {
   });
 }
 
-async function readCredentials(request: Request): Promise<{ email: string; password: string } | null> {
+async function readCredentials(request: Request): Promise<{ email: string; password: string; setupCode?: string } | null> {
   const contentLength = Number(request.headers.get("content-length") || "0");
   if (contentLength > 8192) return null;
   try {
@@ -165,10 +165,7 @@ export async function handleAuth(request: Request, env: Env, pathname: string): 
     if (!env.BOSS_SETUP_CODE) return json({ error: "Boss setup is not configured" }, 503);
     const credentials = await readCredentials(request);
     if (!credentials) return json({ error: "Use a valid email and a password of at least 12 characters" }, 400);
-    let body: Record<string, unknown>;
-    try { body = await request.clone().json() as Record<string, unknown>; }
-    catch { return json({ error: "Invalid request body" }, 400); }
-    if (typeof body.setupCode !== "string" || !await constantTimeStringEqual(body.setupCode, env.BOSS_SETUP_CODE)) {
+    if (typeof credentials.setupCode !== "string" || !await constantTimeStringEqual(credentials.setupCode, env.BOSS_SETUP_CODE)) {
       return json({ error: "Invalid setup credentials" }, 401);
     }
     try {
