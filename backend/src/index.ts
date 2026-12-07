@@ -2,14 +2,15 @@ import { AGENTS } from "./agents/registry";
 
 export interface Env {
   APP_ENV: string;
-  OPENAI_API_KEY?: string;
-  GEMINI_API_KEY?: string;
-  GROQ_API_KEY?: string;
 }
 
 const json = (data: unknown, status = 200): Response => new Response(JSON.stringify(data), {
   status,
-  headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+  headers: {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff"
+  }
 });
 
 export default {
@@ -20,13 +21,13 @@ export default {
       return json({ ok: true, service: "my-agents-api", environment: env.APP_ENV });
     }
 
+    // Provider credentials are account-scoped. This public endpoint intentionally
+    // reports capabilities only; account-specific status requires authentication.
     if (request.method === "GET" && url.pathname === "/v1/providers/status") {
       return json({
-        providers: {
-          openai: Boolean(env.OPENAI_API_KEY),
-          gemini: Boolean(env.GEMINI_API_KEY),
-          groq: Boolean(env.GROQ_API_KEY)
-        }
+        scope: "per-user",
+        requiresAuthentication: true,
+        supportedProviders: ["openai", "gemini", "groq"]
       });
     }
 
