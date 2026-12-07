@@ -1,5 +1,8 @@
 import { AGENTS } from "./agents/registry";
 import { handleAuth, requireUser } from "./auth/routes";
+import { handlePasscodes } from "./auth/passcodes";
+import { handleGoogleAuth } from "./auth/google";
+import { websiteResponse } from "./site";
 import { handleUserProviderKeys } from "./providers/user-keys";
 
 export interface Env {
@@ -7,6 +10,9 @@ export interface Env {
   DB?: D1Database;
   BOSS_SETUP_CODE?: string;
   USER_KEYS_ENCRYPTION_KEY?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  GOOGLE_REDIRECT_URI?: string;
 }
 
 const json = (data: unknown, status = 200): Response => new Response(JSON.stringify(data), {
@@ -21,6 +27,16 @@ const json = (data: unknown, status = 200): Response => new Response(JSON.string
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+
+    if (url.pathname === "/" && request.method === "GET") return websiteResponse();
+
+    const googleResponse = await handleGoogleAuth(request, env, url.pathname);
+    if (googleResponse) return googleResponse;
+
+    if (url.pathname.startsWith("/v1/boss-passcode")) {
+      const passcodeResponse = await handlePasscodes(request, env, url.pathname);
+      if (passcodeResponse) return passcodeResponse;
+    }
 
     if (url.pathname.startsWith("/v1/auth/")) {
       const authResponse = await handleAuth(request, env, url.pathname);
