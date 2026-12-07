@@ -82,8 +82,8 @@ fun MyAgentsApp() {
                     runAuth("/v1/auth/login", JSONObject().put("email", email).put("password", password))
                 },
                 primaryLabel = "Sign in",
-                secondaryLabel = "Back",
-                onSecondary = { message = null; screen = AppScreen.LOGIN },
+                secondaryLabel = "Create account",
+                onSecondary = { message = null; screen = AppScreen.REGISTER },
                 extraLabel = "Sign in with Boss Passcode",
                 onExtra = { message = null; screen = AppScreen.PASSCODE_LOGIN }
             )
