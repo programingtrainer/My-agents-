@@ -1,5 +1,7 @@
 package com.myagents.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,12 +17,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.myagents.BuildConfig
 import com.myagents.data.ApiClient
 import com.myagents.data.SessionStore
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-private enum class AppScreen { LOGIN, REGISTER, PASSCODE_LOGIN, DASHBOARD, PROVIDER_KEYS }
+private enum class AppScreen { LOGIN, PASSCODE_LOGIN, DASHBOARD, PROVIDER_KEYS }
 private data class Center(val title: String, val subtitle: String, val count: String)
 
 private val pageBackground = Color(0xFF070B14)
@@ -82,22 +85,21 @@ fun MyAgentsApp() {
                     runAuth("/v1/auth/login", JSONObject().put("email", email).put("password", password))
                 },
                 primaryLabel = "Sign in",
-                secondaryLabel = "Create account",
-                onSecondary = { message = null; screen = AppScreen.REGISTER },
+                secondaryLabel = "Create account on website",
+                onSecondary = {
+                    val portalUrl = BuildConfig.API_BASE_URL.trimEnd('/') + "/"
+                    if (portalUrl.contains("YOUR-WORKER", ignoreCase = true)) {
+                        message = "The account website will be available after the backend is deployed."
+                    } else {
+                        try {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl)))
+                        } catch (_: Exception) {
+                            message = "Could not open the account website."
+                        }
+                    }
+                },
                 extraLabel = "Sign in with Boss Passcode",
                 onExtra = { message = null; screen = AppScreen.PASSCODE_LOGIN }
-            )
-            AppScreen.REGISTER -> AuthPanel(
-                title = "Create account",
-                description = "Each account has its own agents, settings, and provider keys.",
-                busy = busy,
-                message = message,
-                onSubmit = { email, password, _ ->
-                    runAuth("/v1/auth/register", JSONObject().put("email", email).put("password", password))
-                },
-                primaryLabel = "Create account",
-                secondaryLabel = "Back to sign in",
-                onSecondary = { message = null; screen = AppScreen.LOGIN }
             )
             AppScreen.PASSCODE_LOGIN -> PasscodeLoginPanel(
                 busy = busy,
