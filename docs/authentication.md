@@ -41,3 +41,19 @@ Do not share the setup code or password in chat. Do not add a default password t
 
 ## Important status
 The code and migration are committed, but D1 has not been created or bound, migrations have not been applied, and the Worker has not been deployed or runtime-tested.
+
+
+## Per-user provider key management
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | /v1/providers/keys | Save or replace the signed-in user's key |
+| DELETE | /v1/providers/keys/openai | Delete only the signed-in user's OpenAI key |
+| DELETE | /v1/providers/keys/gemini | Delete only the signed-in user's Gemini key |
+| DELETE | /v1/providers/keys/groq | Delete only the signed-in user's Groq key |
+
+The save request accepts JSON with provider and apiKey and requires a valid bearer session. The account ID is taken from the verified session; any client-supplied user ID is ignored. The Worker encrypts the key before writing it to D1 and returns only a configured flag. The API never returns stored keys or ciphertext.
+
+Configure USER_KEYS_ENCRYPTION_KEY as a Worker secret containing Base64 for exactly 32 cryptographically random bytes before enabling save operations. Never put it in Git, Android resources, or chat. The encryption helper binds ciphertext to both the authenticated account ID and provider.
+
+These endpoints have been committed but cannot run until D1 is created, bound, and migrated, and the encryption secret is configured.
