@@ -41,13 +41,6 @@ async function sha256Hex(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function constantTimeStringEqual(left: string, right: string): Promise<boolean> {
-  const [a, b] = await Promise.all([sha256Hex(left), sha256Hex(right)]);
-  let difference = 0;
-  for (let i = 0; i < a.length; i++) difference |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  return difference === 0;
-}
-
 async function hashPassword(password: string, salt: Uint8Array, iterations: number): Promise<Uint8Array> {
   const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits(
@@ -69,7 +62,7 @@ function json(data: unknown, status = 200): Response {
   });
 }
 
-async function readCredentials(request: Request): Promise<{ email: string; password: string; setupCode?: string } | null> {
+async function readCredentials(request: Request): Promise<{ email: string; password: string } | null> {
   const contentLength = Number(request.headers.get("content-length") || "0");
   if (contentLength > 8192) return null;
   try {
@@ -79,9 +72,7 @@ async function readCredentials(request: Request): Promise<{ email: string; passw
     const password = body.password;
     if (email.length < 5 || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
     if (password.length < 12 || password.length > 128) return null;
-    const setupCode = typeof body.setupCode === "string" ? body.setupCode : undefined;
-    if (setupCode !== undefined && setupCode.length > 256) return null;
-    return { email, password, setupCode };
+    return { email, password };
   } catch {
     return null;
   }
@@ -160,37 +151,6 @@ export async function handleAuth(request: Request, env: Env, pathname: string): 
       return json({ user, ...session }, 201);
     } catch {
       return json({ error: "An account with this email may already exist" }, 409);
-    }
-  }
-
-  if (request.method === "POST" && pathname === "/v1/auth/bootstrap-boss") {
-    if (!env.BOSS_SETUP_CODE) return json({ error: "Boss setup is not configured" }, 503);
-    const credentials = await readCredentials(request);
-    if (!credentials) return json({ error: "Use a valid email and a password of at least 12 characters" }, 400);
-    if (typeof credentials.setupCode !== "string" || !await constantTimeStringEqual(credentials.setupCode, env.BOSS_SETUP_CODE)) {
-      return json({ error: "Invalid setup credentials" }, 401);
-    }
-    try {
-      const salt = crypto.getRandomValues(new Uint8Array(16));
-      const passwordHash = await hashPassword(credentials.password, salt, PASSWORD_ITERATIONS);
-      const userId = crypto.randomUUID();
-      const now = Math.floor(Date.now() / 1000);
-      const results = await env.DB.batch([
-        env.DB.prepare(
-          "INSERT INTO users (id, email, password_hash, password_salt, password_iterations, role, created_at) SELECT ?, ?, ?, ?, ?, 'boss', ? WHERE NOT EXISTS (SELECT 1 FROM app_settings WHERE setting_key = 'boss_user_id')"
-        ).bind(userId, credentials.email, toBase64Url(passwordHash), toBase64Url(salt), PASSWORD_ITERATIONS, now),
-        env.DB.prepare(
-          "INSERT OR IGNORE INTO app_settings (setting_key, setting_value, updated_at) SELECT 'boss_user_id', ?, ? WHERE EXISTS (SELECT 1 FROM users WHERE id = ? AND role = 'boss')"
-        ).bind(userId, now, userId)
-      ]);
-      if ((results[0].meta.changes || 0) !== 1) {
-        return json({ error: "Boss account has already been initialized" }, 409);
-      }
-      const user: SessionUser = { id: userId, email: credentials.email, role: "boss" };
-      const session = await issueSession(env, user);
-      return json({ user, ...session }, 201);
-    } catch {
-      return json({ error: "Boss account could not be created; check whether this email is already registered" }, 409);
     }
   }
 
