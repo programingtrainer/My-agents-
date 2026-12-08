@@ -1,9 +1,9 @@
 import type { Env } from "../index";
 import { requireUser } from "../auth/routes";
 import { AGENTS, getAgent } from "./registry";
-import { decryptProviderKey, type ProviderId } from "../security/provider-keys";
+import { decryptProviderKey } from "../security/provider-keys";
 
-type Brain = Exclude<ProviderId, "github" | "cloudflare" | "huggingface" | "telegram" | "discord" | "slack" | "notion" | "supabase" | "firebase" | "tavily" | "resend">;
+type Brain = "openai" | "gemini" | "groq";
 const brains = new Set<Brain>(["openai", "gemini", "groq"]);
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
@@ -93,10 +93,6 @@ export async function handleAgentRun(request: Request, env: Env, pathname: strin
     return json({ error: "Enter a task between 1 and 12000 characters" }, 400);
   }
 
-  const prefs = await env.DB.prepare(
-    "SELECT provider FROM user_router_preferences WHERE user_id = ? AND agent_id IN ('*', ?)"
-  ).bind(user.id, agent.id).all<{ provider: string }>();
-  const preferenceMap = new Map((prefs.results || []).map((row) => [row.provider, row.provider]));
   const rows = await env.DB.prepare(
     "SELECT agent_id, provider FROM user_router_preferences WHERE user_id = ? AND agent_id IN ('*', ?)"
   ).bind(user.id, agent.id).all<{ agent_id: string; provider: string }>();
