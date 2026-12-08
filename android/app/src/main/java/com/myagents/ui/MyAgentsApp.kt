@@ -20,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -86,11 +87,11 @@ fun MyAgentsApp(){
  }
  CompositionLocalProvider(LocalLayoutDirection provides if(LocalConfiguration.current.locales[0].language.startsWith("ar")) LayoutDirection.Rtl else LayoutDirection.Ltr){
   MaterialTheme(colorScheme=darkColorScheme(primary=cyan,secondary=Color(0xFF8D76FF),background=bg,surface=panel,onPrimary=bg,onBackground=Color.White,onSurface=Color.White)){
-   Column(Modifier.fillMaxSize().background(bg).padding(horizontal=18.dp, vertical=14.dp)){
+   Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF070B13), Color(0xFF0D1728), Color(0xFF080D18)))).padding(horizontal=18.dp, vertical=14.dp)){
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
      Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
-      Text("MY AGENTS",color=cyan,fontSize=13.sp,letterSpacing=3.sp,fontWeight=FontWeight.Bold)
-      Text(s("مركز القيادة الذكي","AI COMMAND CENTER"),color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+      Surface(color=Color(0xFF12283B),shape=RoundedCornerShape(9.dp)){ Text("MA",Modifier.padding(horizontal=9.dp,vertical=5.dp),color=cyan,fontSize=13.sp,fontWeight=FontWeight.Black) }
+      Text("MY AGENTS  /  "+s("مركز القيادة الذكي","AI COMMAND CENTER"),color=Color.White,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
      }
      if(token!=null) Surface(color=Color(0xFF12352F),shape=RoundedCornerShape(50)){Text(s("متصل","ONLINE"),Modifier.padding(horizontal=12.dp,vertical=7.dp),color=green,fontSize=11.sp,fontWeight=FontWeight.SemiBold)}
     }
@@ -154,7 +155,7 @@ fun MyAgentsApp(){
    ActionTile(s("الراوتر","AI ROUTER"),s("اختيار العقل","Choose AI brain"),Modifier.weight(1f),router)
   }
   Spacer(Modifier.height(10.dp))
-  Card(colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(18.dp)){
+  Card(colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(20.dp),elevation=CardDefaults.cardElevation(defaultElevation=5.dp)){
    Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
     Text(s("شبكة الوكلاء","AGENT NETWORK"),color=cyan,style=MaterialTheme.typography.labelLarge)
     Text(agents.size.toString(),color=Color.White,style=MaterialTheme.typography.displaySmall,fontWeight=FontWeight.Bold)
@@ -183,10 +184,10 @@ fun MyAgentsApp(){
  }
 }
 @Composable private fun ActionTile(title:String,subtitle:String,modifier:Modifier,onClick:()->Unit){
- Card(modifier.clickable(onClick=onClick),colors=CardDefaults.cardColors(containerColor=panel2),shape=RoundedCornerShape(15.dp)){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){Text(title,color=cyan,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelLarge);Text(subtitle,color=muted,style=MaterialTheme.typography.bodySmall)}}
+ Card(modifier.clickable(onClick=onClick),colors=CardDefaults.cardColors(containerColor=panel2),shape=RoundedCornerShape(17.dp),elevation=CardDefaults.cardElevation(defaultElevation=3.dp)){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){Text(title,color=cyan,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelLarge);Text(subtitle,color=muted,style=MaterialTheme.typography.bodySmall)}}
 }
 @Composable private fun LeaderCard(name:String,role:String,modifier:Modifier,onClick:()->Unit){
- Card(modifier.clickable(onClick=onClick),colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(15.dp)){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){Text(name,color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold);Text(role,color=muted,style=MaterialTheme.typography.bodySmall);Text(s("فتح المحادثة","OPEN CHAT"),color=cyan,style=MaterialTheme.typography.labelSmall)}}
+ Card(modifier.clickable(onClick=onClick),colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(17.dp),elevation=CardDefaults.cardElevation(defaultElevation=4.dp)){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){Text(name,color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold);Text(role,color=muted,style=MaterialTheme.typography.bodySmall);Text(s("فتح المحادثة","OPEN CHAT"),color=cyan,style=MaterialTheme.typography.labelSmall)}}
 }
 @Composable private fun Integrations(token:String,back:()->Unit){
  val scope=rememberCoroutineScope();var query by remember{mutableStateOf("")};var status by remember{mutableStateOf<Map<String,Boolean>>(emptyMap())};var busy by remember{mutableStateOf<String?>(null)};var note by remember{mutableStateOf<String?>(null)}
@@ -205,7 +206,7 @@ fun MyAgentsApp(){
 }
 @Composable private fun IntegrationCard(id:String,name:String,connected:Boolean,busy:Boolean,save:(String)->Unit,delete:()->Unit){
  var expanded by remember(id){mutableStateOf(false)};var secret by remember(id){mutableStateOf("")}
- Card(Modifier.fillMaxWidth().animateContentSize().clickable{expanded=!expanded},colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(14.dp)){
+ Card(Modifier.fillMaxWidth().animateContentSize().clickable{expanded=!expanded},colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(17.dp),elevation=CardDefaults.cardElevation(defaultElevation=3.dp)){
   Column(Modifier.padding(13.dp)){
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
     Column{Text(name,color=Color.White,style=MaterialTheme.typography.titleMedium);Text(if(connected)s("متصل","Connected") else s("غير متصل","Not connected"),color=if(connected)green else muted,style=MaterialTheme.typography.bodySmall)}
@@ -246,7 +247,7 @@ fun MyAgentsApp(){
   OutlinedTextField(q,{q=it},Modifier.fillMaxWidth(),label={Text(s("ابحث عن إيجينت أو تخصص...","Search agents or specialties..."))},singleLine=true)
   LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
    items(agents.filter{it.name.contains(q,true)||it.group.contains(q,true)||it.id.contains(q,true)},key={it.id}){a->
-    Card(Modifier.fillMaxWidth().clickable{open(a)},colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(12.dp)){
+    Card(Modifier.fillMaxWidth().clickable{open(a)},colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(16.dp),elevation=CardDefaults.cardElevation(defaultElevation=2.dp)){
      Row(Modifier.fillMaxWidth().padding(14.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(displayAgentName(a.name),color=Color.White,fontWeight=FontWeight.SemiBold);Text(groupName(a.group),color=muted,style=MaterialTheme.typography.bodySmall)};Text(s("فتح","OPEN"),color=cyan)}
     }
    }
@@ -288,7 +289,7 @@ fun MyAgentsApp(){
     if(u!=null&&a!=null){
      messages=messages+ChatMessage(u.optString("id"),"user",u.optString("content"))+ChatMessage(a.optString("id"),"assistant",a.optString("content"),r.optString("provider"),r.optString("model"))
     }else load()
-   }catch(e:Exception){error=e.message?:s("لم يتمكن الإيجينت من الرد","The agent could not respond")}
+   }catch(e:Exception){draft=text;error=e.message?:s("لم يتمكن الإيجينت من الرد","The agent could not respond")}
    finally{sending=false}
   }
  }
@@ -316,7 +317,7 @@ fun MyAgentsApp(){
    }
   }
   if(error!=null)Text(error!!,Modifier.fillMaxWidth().padding(vertical=5.dp),color=Color(0xFFFF8A80),style=MaterialTheme.typography.bodySmall)
-  Surface(color=panel,shape=RoundedCornerShape(18.dp),modifier=Modifier.fillMaxWidth()){
+  Surface(color=panel,shape=RoundedCornerShape(18.dp),modifier=Modifier.fillMaxWidth(),shadowElevation=5.dp){
    Row(Modifier.padding(8.dp),verticalAlignment=Alignment.Bottom){
     OutlinedTextField(draft,{draft=it},Modifier.weight(1f),placeholder={Text(s("اكتب رسالتك...","Message your agent..."))},maxLines=5,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Send),keyboardActions=KeyboardActions(onSend={send()}))
     Spacer(Modifier.width(7.dp))
@@ -328,7 +329,7 @@ fun MyAgentsApp(){
 @Composable private fun ChatBubble(message:ChatMessage){
  val user=message.role=="user"
  Row(Modifier.fillMaxWidth(),horizontalArrangement=if(user)Arrangement.End else Arrangement.Start){
-  Surface(color=if(user)Color(0xFF164466) else panel2,shape=RoundedCornerShape(17.dp),modifier=Modifier.fillMaxWidth(if(user)0.88f else 0.96f)){
+  Surface(color=if(user)Color(0xFF164466) else panel2,shape=RoundedCornerShape(17.dp),modifier=Modifier.fillMaxWidth(if(user)0.88f else 0.96f),shadowElevation=2.dp){
    Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
     Text(if(user)s("أنت","YOU") else s("الإيجينت","AGENT"),color=if(user)Color(0xFF8DE0FF) else cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
     Text(message.content,color=Color.White,style=MaterialTheme.typography.bodyMedium)
