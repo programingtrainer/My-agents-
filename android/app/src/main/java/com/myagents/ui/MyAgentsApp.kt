@@ -42,7 +42,7 @@ import com.myagents.data.SessionStore
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, INTEGRATIONS, ROUTER, AGENTS, CHAT }
+private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, INTEGRATIONS, ROUTER, GITHUB_REPO, AGENTS, CHAT }
 private data class Agent(val id:String,val name:String,val group:String,val center:String,val approval:Boolean)
 private data class ChatMessage(val id:String,val role:String,val content:String,val provider:String?=null,val model:String?=null,val pending:Boolean=false,val failed:Boolean=false)
 private data class LocalAttachment(val uri:Uri,val name:String,val mimeType:String?)
@@ -111,11 +111,12 @@ fun MyAgentsApp(){
        try{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(BuildConfig.API_BASE_URL.trimEnd('/')+"/")))}catch(_:Exception){message=s("تعذر فتح الموقع","Could not open website")}
       },{screen=AppScreen.PASSCODE})
       AppScreen.PASSCODE -> PasscodePanel(busy,message,{authenticate("/v1/boss-passcode/login",JSONObject().put("passcode",it))},{screen=AppScreen.LOGIN})
-      AppScreen.DASHBOARD -> Dashboard(agents,{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.ROUTER},{screen=AppScreen.AGENTS},{selectedAgent=it;screen=AppScreen.CHAT},{
+      AppScreen.DASHBOARD -> Dashboard(agents,{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.ROUTER},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.AGENTS},{selectedAgent=it;screen=AppScreen.CHAT},{
        scope.launch{try{token?.let{ApiClient.request("POST","/v1/auth/logout",token=it)}}catch(_:Exception){};SessionStore.clear(context);token=null;screen=AppScreen.LOGIN}
       })
       AppScreen.INTEGRATIONS -> Integrations(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.ROUTER -> Router(token.orEmpty(),null){screen=AppScreen.DASHBOARD}
+      AppScreen.GITHUB_REPO -> GitHubRepositoryScreen(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.AGENTS -> AgentDirectory(agents,{screen=AppScreen.DASHBOARD}){selectedAgent=it;screen=AppScreen.CHAT}
       AppScreen.CHAT -> selectedAgent?.let{AgentChat(it,token.orEmpty()){screen=AppScreen.AGENTS}}?:run{screen=AppScreen.AGENTS}
      }
@@ -125,6 +126,38 @@ fun MyAgentsApp(){
  }
 }
 
+@Composable private fun GitHubRepositoryScreen(token:String,back:()->Unit){
+ val scope=rememberCoroutineScope()
+ var name by remember{mutableStateOf("my-agents-project")}
+ var description by remember{mutableStateOf("")}
+ var privateRepo by remember{mutableStateOf(true)}
+ var busy by remember{mutableStateOf(false)}
+ var message by remember{mutableStateOf<String?>(null)}
+ var repoUrl by remember{mutableStateOf<String?>(null)}
+ val context=LocalContext.current
+ Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(13.dp)){
+  PageHeader(s("إنشاء مستودع GitHub","CREATE GITHUB REPOSITORY"),back)
+  Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF10243A)),shape=RoundedCornerShape(20.dp)){
+   Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    Text("GITHUB  /  PROJECT DELIVERY",color=cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+    Text(s("اربط مشروعك بمستودعك","Connect your project to GitHub"),color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+    Text(s("سيُنشأ المستودع في حساب GitHub المرتبط، وستكون خصوصيته مفعّلة افتراضيًا.","The repository will be created in your connected GitHub account and will be private by default."),color=muted,style=MaterialTheme.typography.bodySmall)
+   }
+  }
+  OutlinedTextField(name,{name=it},Modifier.fillMaxWidth(),label={Text(s("اسم المستودع","Repository name"))},singleLine=true)
+  OutlinedTextField(description,{description=it},Modifier.fillMaxWidth(),label={Text(s("وصف المشروع (اختياري)","Project description (optional)"))},minLines=2,maxLines=4)
+  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+   Column(Modifier.weight(1f)){Text(s("مستودع خاص","Private repository"),color=Color.White,fontWeight=FontWeight.SemiBold);Text(s("لن يكون ظاهرًا للعامة.","Only you and collaborators can access it."),color=muted,style=MaterialTheme.typography.bodySmall)}
+   Switch(checked=privateRepo,onCheckedChange={privateRepo=it})
+  }
+  if(message!=null)Text(message!!,color=if(repoUrl!=null)green else Color(0xFFFFC46B),style=MaterialTheme.typography.bodySmall)
+  if(repoUrl!=null)TextButton({try{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(repoUrl)))}catch(_:Exception){}}){Text(s("فتح المستودع على GitHub","OPEN REPOSITORY ON GITHUB"),color=cyan)}
+  Button(onClick={scope.launch{busy=true;message=null;repoUrl=null;try{val body=JSONObject().put("name",name.trim()).put("description",description.trim()).put("private",privateRepo);val result=ApiClient.request("POST","/v1/github/repositories",body,token);val repository=result.optJSONObject("repository");repoUrl=repository?.optString("url")?.takeIf{it.isNotBlank()};message=s("تم إنشاء المستودع بنجاح. الملفات المضافة: ","Repository created successfully. Files committed: ")+result.optInt("filesCommitted",0)}catch(e:Exception){message=e.message?:s("تعذر إنشاء المستودع","Could not create repository")}finally{busy=false}}},Modifier.fillMaxWidth().height(52.dp),enabled=!busy&&name.matches(Regex("[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?"))&&!name.endsWith(".git",true),shape=RoundedCornerShape(14.dp)){
+   if(busy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Text(s("إنشاء المستودع","CREATE REPOSITORY"),fontWeight=FontWeight.Bold)
+  }
+  Text(s("احفظ GitHub Personal Access Token في مركز API أولًا، بصلاحية إنشاء المستودعات وكتابة محتوياتها. لا تضع الرمز في المحادثة أو داخل الكود.","Save a GitHub Personal Access Token in API Center first, with repository creation and contents write permissions. Never paste the token into chat or source code."),color=muted,style=MaterialTheme.typography.bodySmall)
+ }
+}
 @Composable private fun AuthPanel(busy:Boolean,msg:String?,submit:(String,String)->Unit,website:()->Unit,passcode:()->Unit){
  var email by remember{mutableStateOf("")};var password by remember{mutableStateOf("")}
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(13.dp)){
@@ -150,7 +183,7 @@ fun MyAgentsApp(){
   Button({submit(code)},Modifier.fillMaxWidth().height(50.dp),enabled=!busy&&code.isNotBlank()){Text(s("دخول","CONTINUE"))}
  }
 }
-@Composable private fun Dashboard(agents:List<Agent>,integrations:()->Unit,router:()->Unit,directory:()->Unit,openAgent:(Agent)->Unit,logout:()->Unit){
+@Composable private fun Dashboard(agents:List<Agent>,integrations:()->Unit,router:()->Unit,github:()->Unit,directory:()->Unit,openAgent:(Agent)->Unit,logout:()->Unit){
  val sayed=agents.find{it.id=="chief_sayed"}
  val sarah=agents.find{it.id=="secretary_sarah"}
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -200,6 +233,7 @@ fun MyAgentsApp(){
    ActionTile(s("مركز API","API CENTER"),s("المفاتيح والاتصالات","Keys & integrations"),Modifier.weight(1f),integrations)
    ActionTile(s("راوتر الذكاء","AI ROUTER"),s("اختيار المزوّد","Choose provider"),Modifier.weight(1f),router)
   }
+  ActionTile(s("مستودعات GitHub","GITHUB REPOSITORIES"),s("إنشاء مستودع ورفع ملفات المشروع","Create a repository for project files"),Modifier.fillMaxWidth(),github)
   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
    Text(s("فريق القيادة","LEADERSHIP TEAM"),color=Color.White,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
    TextButton(directory){Text(s("كل الوكلاء ←","ALL AGENTS →"),color=cyan,style=MaterialTheme.typography.labelMedium)}
