@@ -211,13 +211,15 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
     await env.DB.prepare(
       "INSERT INTO agent_task_feedback (id, task_id, user_id, rating, feedback, created_at) VALUES (?, ?, ?, ?, ?, ?)"
     ).bind(crypto.randomUUID(), task.id, user.id, rating, feedback, now).run();
-    if (feedback) {
-      const sentiment = rating <= 2 ? "improve" : "reinforce";
-      await env.DB.prepare(
-        "INSERT INTO agent_lessons (id, user_id, source_task_id, lesson, sentiment, created_at) VALUES (?, ?, ?, ?, ?, ?)"
-      ).bind(crypto.randomUUID(), user.id, task.id, feedback, sentiment, now).run();
-    }
-    return json({ ok: true, saved: true, lessonStored: Boolean(feedback), sentiment: feedback ? (rating <= 2 ? "improve" : "reinforce") : null });
+    const sentiment = rating <= 2 ? "improve" : "reinforce";
+    const ratingLesson = rating <= 2
+      ? "The user gave this task a low rating (" + rating + "/5). On future tasks, verify assumptions, check completeness and accuracy, and make uncertainties explicit."
+      : "The user gave this task a positive rating (" + rating + "/5). Preserve the response qualities that worked well, while continuing to verify facts and completeness.";
+    const lesson = [ratingLesson, feedback].filter(Boolean).join(" User feedback: ");
+    await env.DB.prepare(
+      "INSERT INTO agent_lessons (id, user_id, source_task_id, lesson, sentiment, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+    ).bind(crypto.randomUUID(), user.id, task.id, lesson.slice(0, 2400), sentiment, now).run();
+    return json({ ok: true, saved: true, lessonStored: true, sentiment });
   }
 
   const taskMatch = /^\/v1\/tasks\/([a-f0-9-]+)$/.exec(pathname);
