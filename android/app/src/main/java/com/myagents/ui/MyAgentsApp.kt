@@ -209,6 +209,15 @@ fun MyAgentsApp(){
  var model by remember{mutableStateOf<String?>(null)}
  var error by remember{mutableStateOf<String?>(null)}
  var running by remember{mutableStateOf(false)}
+ var chosenBrain by remember{mutableStateOf("openai")}
+ var savingBrain by remember{mutableStateOf(false)}
+ LaunchedEffect(agent.id,token){
+  try{
+   val prefs=ApiClient.request("GET","/v1/router",token=token)
+   val overrides=prefs.optJSONObject("agents")
+   chosenBrain=overrides?.optString(agent.id)?.takeIf{it in listOf("openai","gemini","groq")}?:prefs.optString("defaultProvider","openai")
+  }catch(_:Exception){}
+ }
  Column(Modifier.fillMaxSize()){
   PageHeader(agent.name.uppercase(),back)
   Card(colors=CardDefaults.cardColors(containerColor=panel)){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
@@ -218,6 +227,19 @@ fun MyAgentsApp(){
    Text("Center: "+agent.center,color=muted)
    Text(if(agent.approval)"External actions require your approval." else "Approval not required",color=Color(0xFF65E6B3))
   }}
+  Spacer(Modifier.height(10.dp))
+  Text("ASSIGNED AI BRAIN",color=cyan,style=MaterialTheme.typography.labelLarge)
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+   listOf("openai" to "ChatGPT","gemini" to "Gemini","groq" to "Groq").forEach{(id,label)->
+    FilterChip(selected=chosenBrain==id,onClick={chosenBrain=id},label={Text(label)},modifier=Modifier.weight(1f))
+   }
+  }
+  OutlinedButton(onClick={scope.launch{
+   savingBrain=true
+   try{ApiClient.request("POST","/v1/router",JSONObject().put("provider",chosenBrain).put("agentId",agent.id),token);error=null}
+   catch(e:Exception){error=e.message?: "Could not save AI brain"}
+   finally{savingBrain=false}
+  }},modifier=Modifier.fillMaxWidth(),enabled=!savingBrain){Text(if(savingBrain)"SAVING BRAIN..." else "SAVE AGENT BRAIN")}
   Spacer(Modifier.height(10.dp))
   Text("ASSIGN A REAL TASK",color=cyan,style=MaterialTheme.typography.labelLarge)
   Text("The selected AI provider will process this task. Add its API key first in API Center.",color=muted,style=MaterialTheme.typography.bodySmall)
