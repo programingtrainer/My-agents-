@@ -67,6 +67,16 @@ async function getLessons(env: Env, userId: string): Promise<string> {
   ).join("\n");
 }
 
+async function storeLesson(env: Env, userId: string, taskId: string, lesson: string): Promise<void> {
+  try {
+    await env.DB?.prepare(
+      "INSERT INTO agent_lessons (id, user_id, source_task_id, lesson, sentiment, created_at) VALUES (?, ?, ?, ?, 'improve', ?)"
+    ).bind(crypto.randomUUID(), userId, taskId, lesson.slice(0, 1200), new Date().toISOString()).run();
+  } catch (error) {
+    console.warn("Could not persist agent improvement lesson", error instanceof Error ? error.message : "unknown_error");
+  }
+}
+
 async function updateTask(env: Env, taskId: string, userId: string, status: string, values: { plan?: string; result?: string; review?: string } = {}) {
   if (!env.DB) return;
   await env.DB.prepare(
@@ -156,6 +166,8 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
           stepResults.push({ agentId: agent.id, agentName: agent.name, objective: step.objective, result });
         } catch (error) {
           const message = error instanceof Error ? error.message : "agent_execution_failed";
+          const category = message.split(":")[0].replace(/[^a-z0-9_-]/gi, "").slice(0, 80) || "agent_execution_failed";
+          await storeLesson(env, user.id, taskId, "A previous coordinated run failed while agent " + step.agentId + " was executing (category: " + category + "). On future runs, verify required integrations and permissions early, narrow the objective, and report blockers without guessing.");
           await updateTask(env, taskId, user.id, "failed");
           return json({ ok: false, taskId, status: "failed", failedAgent: step.agentId, message: message.slice(0, 500), completedSteps: stepResults.length }, 502);
         }
@@ -191,8 +203,10 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : "task_execution_failed";
+      const category = message.split(":")[0].replace(/[^a-z0-9_-]/gi, "").slice(0, 80) || "task_execution_failed";
+      await storeLesson(env, user.id, taskId, "A previous coordinated run failed during planning or final synthesis (category: " + category + "). On future runs, validate the plan format, check provider availability, and clearly identify missing evidence before finalizing.");
       await updateTask(env, taskId, user.id, "failed");
-      console.error("Coordinated task failed", { taskId, reason: message.slice(0, 180) });
+      console.error("Coordinated task failed", { taskId, reason: category });
       return json({ ok: false, taskId, status: "failed", error: "task_execution_failed", message: message.slice(0, 500) }, 502);
     }
   }
