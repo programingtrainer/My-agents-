@@ -56,18 +56,13 @@ async function callBrain(provider: Brain, key: string, system: string, prompt: s
     const response = await fetch(base, {
       method: "POST",
       headers: { "authorization": "Bearer " + key, "content-type": "application/json" },
-      body: JSON.stringify({
-        model, temperature: 0.4, max_tokens: 1800,
-        messages: [{ role: "system", content: system }, { role: "user", content: prompt }]
-      })
+      body: JSON.stringify({ model, temperature: 0.4, max_tokens: 1800,
+        messages: [{ role: "system", content: system }, { role: "user", content: prompt }] })
     });
     const raw = await response.text();
-    let data: { choices?: Array<{ message?: { content?: string } }>; error?: { message?: string; code?: string } } = {};
-    try { data = JSON.parse(raw) as typeof data; } catch { /* handled below */ }
-    if (!response.ok) {
-      const reason = data.error?.code || data.error?.message || "provider_error";
-      throw new Error(provider + "_provider_error_" + response.status + ":" + reason.slice(0, 160));
-    }
+    let data: { choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } } = {};
+    try { data = JSON.parse(raw) as typeof data; } catch { /* provider returned non-JSON */ }
+    if (!response.ok) throw new Error(provider + "_provider_error_" + response.status + ":" + (data.error?.message || "provider_error").slice(0, 180));
     const text = data.choices?.[0]?.message?.content?.trim();
     if (!text) throw new Error("empty_provider_response");
     return { text, model };
@@ -84,18 +79,10 @@ async function callBrain(provider: Brain, key: string, system: string, prompt: s
     })
   });
   const raw = await response.text();
-  let data: {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    error?: { message?: string; status?: string };
-  } = {};
+  let data: { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>; error?: { message?: string; status?: string } } = {};
   try { data = JSON.parse(raw) as typeof data; } catch { /* handled below */ }
-  if (!response.ok) {
-    const reason = data.error?.status || data.error?.message || "provider_error";
-    throw new Error("gemini_provider_error_" + response.status + ":" + reason.slice(0, 180));
-  }
-  const text = (data.candidates?.[0]?.content?.parts || [])
-    .map((part) => part.text || "")
-    .join("\n").trim();
+  if (!response.ok) throw new Error("gemini_provider_error_" + response.status + ":" + (data.error?.message || data.error?.status || "provider_error").slice(0, 180));
+  const text = (data.candidates?.[0]?.content?.parts || []).map((part) => part.text || "").join("\n").trim();
   if (!text) throw new Error("empty_provider_response");
   return { text, model };
 }
@@ -147,9 +134,14 @@ export async function handleAgentRun(request: Request, env: Env, pathname: strin
       return json({ error: "provider_rate_limited", provider, message: "The AI provider rate limit or quota was reached. Try again later or check provider billing." }, 429);
     }
     if (message.includes("_provider_error_400")) {
-      return json({ error: "provider_bad_request", provider, message: "The AI provider rejected the request. Check the selected model and provider settings." }, 422);
+      return json({ error: "provider_bad_request", provider, message: "The AI provider rejected the request. Check the selected model and provider settings.", details: message.slice(0, 220) }, 422);
     }
     console.error("Agent execution failed", { agentId: agent.id, provider, reason: message.slice(0, 180) });
-    return json({ error: "agent_execution_failed", provider, message: "The AI provider could not complete this task. Check the saved key, model access, quota, and provider status." }, 502);
+    const details = message.includes("_provider_error_404")
+      ? "The selected model or provider endpoint was not found."
+      : message.startsWith("empty_provider_response")
+        ? "The provider returned an empty response."
+        : message.slice(0, 220);
+    return json({ error: "agent_execution_failed", provider, message: "The AI provider could not complete this task. Check the saved key, model access, quota, and provider status.", details }, 502);
   }
 }
