@@ -10,3 +10,8 @@ enabled = true
 
 [vars]
 APP_ENV = "development"
+
+[vars]
+APP_ENV = "production"
+GOOGLE_CLIENT_ID = "1092336954349-susbg707ra8jqnefce0g8qnkfag46ush.apps.googleusercontent.com"
+GOOGLE_REDIRECT_URI = "https://my-agents.rivosurveys.workers.dev/v1/auth/google/callback"
