@@ -39,7 +39,7 @@ import org.json.JSONObject
 
 private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, INTEGRATIONS, ROUTER, AGENTS, CHAT }
 private data class Agent(val id:String,val name:String,val group:String,val center:String,val approval:Boolean)
-private data class ChatMessage(val id:String,val role:String,val content:String,val provider:String?=null,val model:String?=null,val failed:Boolean=false)
+private data class ChatMessage(val id:String,val role:String,val content:String,val provider:String?=null,val model:String?=null,val pending:Boolean=false,val failed:Boolean=false)
 private val bg=Color(0xFF080D18)
 private val panel=Color(0xFF111C2D)
 private val panel2=Color(0xFF17263A)
