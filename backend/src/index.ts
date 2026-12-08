@@ -9,7 +9,6 @@ import { handleAgentRun } from "./agents/run";
 import { handleAgentMemory } from "./agents/memory";
 import { handleAgentChat } from "./agents/chat";
 import { handleAgentTasks } from "./agents/tasks";
-import type { Workflow } from "cloudflare:workers";
 import type { TaskWorkflowParams } from "./agents/workflow";
 export { TaskWorkflow } from "./agents/workflow";
 import { handleAgentGroups } from "./agents/groups";
