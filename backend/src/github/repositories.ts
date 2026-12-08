@@ -49,6 +49,16 @@ function validateFiles(value: unknown): GitHubFile[] {
     if (!path || path.length > 180 || path.split("/").some((part) => !part || part === "." || part === "..") || path.includes("\\") || path.startsWith(".git/")) {
       throw new Error("Invalid repository file path");
     }
+    const lowerPath = path.toLowerCase();
+    const fileName = lowerPath.split("/").pop() || lowerPath;
+    if (fileName === ".env" || fileName.startsWith(".env.") && fileName !== ".env.example"
+      || /^(id_rsa|id_ed25519|credentials\.json|service-account.*\.json|secrets?\.)/.test(fileName)
+      || /\.(pem|p12|pfx|key|keystore)$/.test(fileName)) {
+      throw new Error("Sensitive credential files cannot be committed: " + path);
+    }
+    if (/-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{24,}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[A-Za-z0-9-]{20,}|AKIA[0-9A-Z]{16}/.test(file.content)) {
+      throw new Error("A possible secret was detected in: " + path);
+    }
     if (paths.has(path)) throw new Error("Duplicate file path: " + path);
     paths.add(path);
     total += new TextEncoder().encode(file.content).byteLength;
