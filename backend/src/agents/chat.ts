@@ -33,12 +33,20 @@ export async function handleAgentChat(request: Request, env: Env, pathname: stri
     return json({ error: "Enter a message between 1 and 8000 characters" }, 400);
   }
 
+  const promptText = body.prompt.trim();
+  const userMessage: MessageRow = {
+    id: crypto.randomUUID(), role: "user", content: promptText,
+    provider: null, model: null, created_at: new Date().toISOString()
+  };
+  await env.DB.prepare(
+    "INSERT INTO agent_chat_messages (id, user_id, agent_id, role, content, provider, model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(userMessage.id, user.id, agent.id, userMessage.role, userMessage.content, null, null, userMessage.created_at).run();
+
   const history = await env.DB.prepare(
-    "SELECT role, content FROM agent_chat_messages WHERE user_id = ? AND agent_id = ? ORDER BY created_at DESC LIMIT 12"
-  ).bind(user.id, agent.id).all<{ role: string; content: string }>();
+    "SELECT role, content FROM agent_chat_messages WHERE user_id = ? AND agent_id = ? AND id != ? ORDER BY created_at DESC LIMIT 12"
+  ).bind(user.id, agent.id, userMessage.id).all<{ role: string; content: string }>();
 
   // Keep the combined prompt below the run endpoint's 12k character limit.
-  const promptText = body.prompt.trim();
   let historyBudget = Math.max(0, 10800 - promptText.length);
   const recentFirst: string[] = [];
   for (const row of history.results || []) {
@@ -70,13 +78,9 @@ export async function handleAgentChat(request: Request, env: Env, pathname: stri
   const provider = typeof result.provider === "string" ? result.provider : null;
   const model = typeof result.model === "string" ? result.model : null;
   const now = new Date().toISOString();
-  const userMessage: MessageRow = { id: crypto.randomUUID(), role: "user", content: body.prompt.trim(), provider: null, model: null, created_at: now };
   const assistantMessage: MessageRow = { id: crypto.randomUUID(), role: "assistant", content: answer, provider, model, created_at: new Date(Date.now() + 1).toISOString() };
-  await env.DB.batch([
-    env.DB.prepare("INSERT INTO agent_chat_messages (id, user_id, agent_id, role, content, provider, model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(userMessage.id, user.id, agent.id, userMessage.role, userMessage.content, null, null, userMessage.created_at),
-    env.DB.prepare("INSERT INTO agent_chat_messages (id, user_id, agent_id, role, content, provider, model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(assistantMessage.id, user.id, agent.id, assistantMessage.role, assistantMessage.content, provider, model, assistantMessage.created_at)
-  ]);
+  await env.DB.prepare(
+    "INSERT INTO agent_chat_messages (id, user_id, agent_id, role, content, provider, model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+  ).bind(assistantMessage.id, user.id, agent.id, assistantMessage.role, assistantMessage.content, provider, model, assistantMessage.created_at).run();
   return json({ ok: true, agent: { id: agent.id, name: agent.name }, userMessage, assistantMessage, provider, model });
 }
