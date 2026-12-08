@@ -1,4 +1,5 @@
-import { NonRetryableError, WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
+import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
+import { NonRetryableError } from "cloudflare:workflows";
 import type { Env } from "../index";
 import { AGENTS, getAgent } from "./registry";
 import { runAgentForUser } from "./run";
@@ -47,7 +48,7 @@ function validatePlan(value: unknown): PlanStep[] {
 }
 
 const transientStatuses = new Set([408, 425, 429, 500, 502, 503, 504]);
-const retryConfig = { retries: { limit: 1, delay: "2 seconds", backoff: "exponential" as const }, timeout: "5 minutes" };
+const retryConfig = { retries: { limit: 1, delay: "2 seconds" as const, backoff: "exponential" as const }, timeout: "5 minutes" as const };
 
 export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
   async run(event: WorkflowEvent<TaskWorkflowParams>, step: WorkflowStep): Promise<{ taskId: string; status: string }> {
@@ -73,7 +74,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
         return (rows?.results || []).map((row, index) => (index + 1) + ". [" + row.sentiment + "] " + row.lesson.slice(0, 220)).join("\n");
       });
 
-      const plan = await step.do("plan-task", retryConfig, async () => {
+      const plan = await step.do<PlanStep[]>("plan-task", retryConfig, async () => {
         const persisted = await this.env.DB?.prepare("SELECT plan_json FROM agent_tasks WHERE id = ? AND user_id = ?")
           .bind(taskId, userId).first<{ plan_json: string | null }>();
         if (persisted?.plan_json) {
@@ -131,7 +132,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
         const batch = plan.map((item, index) => ({ ...item, sequence: index + 1 }))
           .filter((item) => item.parallelGroup === parallelGroup);
         const priorContext = completed.map((item) => "Agent " + item.agentName + " (" + item.agentId + ") result:\n" + item.result).join("\n\n");
-        const outputs = await Promise.all(batch.map((item) => step.do(
+        const outputs = await Promise.all(batch.map((item) => step.do<AgentResult>(
           "specialist-" + item.sequence,
           retryConfig,
           async (ctx) => {
@@ -190,7 +191,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
         completed.push(...outputs);
       }
 
-      const finalResult = await step.do("synthesize-task", retryConfig, async () => {
+      const finalResult = await step.do<string>("synthesize-task", retryConfig, async () => {
         const synthesisPrompt = [
           "You are Sayed, chief coordinator of MY AGENTS.",
           "Synthesize specialist outputs into one accurate response to the original task.",
