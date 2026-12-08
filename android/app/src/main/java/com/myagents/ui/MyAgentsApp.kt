@@ -304,17 +304,25 @@ fun MyAgentsApp(){
  var busy by remember{mutableStateOf(false)}
  var note by remember{mutableStateOf<String?>(null)}
  var result by remember{mutableStateOf<String?>(null)}
+ var agentReports by remember{mutableStateOf<List<Pair<String,String>>>(emptyList())}
  var taskId by remember{mutableStateOf<String?>(null)}
  var correction by remember{mutableStateOf("")}
  var rated by remember{mutableStateOf(false)}
  fun runTask(){
   if(prompt.isBlank()||busy)return
   scope.launch{
-   busy=true;note=null;result=null;taskId=null;rated=false
+   busy=true;note=null;result=null;agentReports=emptyList();taskId=null;rated=false
    try{
     val response=ApiClient.request("POST","/v1/tasks",JSONObject().put("prompt",prompt.trim()),token)
     taskId=response.optString("taskId")
     result=response.optString("result").takeIf{it.isNotBlank()&&it!="null"}
+    val reports=response.optJSONArray("steps")
+    agentReports=(0 until (reports?.length()?:0)).mapNotNull{index->
+     val item=reports?.optJSONObject(index)?:return@mapNotNull null
+     val agent=item.optString("agentName","Specialist")
+     val output=item.optString("result")
+     if(output.isBlank())null else agent to output
+    }
     note=if(result!=null)s("اكتملت المهمة.","Task completed.") else s("تم استلام المهمة.","Task received.")
    }catch(e:Exception){note=e.message?:s("فشل تنفيذ المهمة.","Task failed.")}
    finally{busy=false}
@@ -341,6 +349,17 @@ fun MyAgentsApp(){
    Text(s("النتيجة النهائية","FINAL RESULT"),color=cyan,fontWeight=FontWeight.Bold)
    Surface(color=panel,shape=RoundedCornerShape(15.dp),modifier=Modifier.fillMaxWidth()){
     Text(result!!,Modifier.padding(13.dp),color=Color.White,style=MaterialTheme.typography.bodyMedium)
+   }
+   if(agentReports.isNotEmpty()){
+    Text(s("تقارير الوكلاء المشاركين","SPECIALIST REPORTS"),color=cyan,fontWeight=FontWeight.Bold)
+    agentReports.forEachIndexed{index,report->
+     Surface(color=panel2,shape=RoundedCornerShape(13.dp),modifier=Modifier.fillMaxWidth()){
+      Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+       Text((index+1).toString()+". "+report.first,color=cyan,fontWeight=FontWeight.Bold)
+       Text(report.second,color=Color.White,style=MaterialTheme.typography.bodySmall)
+      }
+     }
+    }
    }
    Text(s("قيّم النتيجة وأخبر الوكلاء بما يجب تحسينه.","Rate the result and tell agents what to improve."),color=muted,style=MaterialTheme.typography.bodySmall)
    OutlinedTextField(correction,{correction=it},Modifier.fillMaxWidth(),label={Text(s("ملاحظاتك","Your feedback"))},minLines=2,maxLines=4)
