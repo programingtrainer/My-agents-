@@ -9,6 +9,52 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
 
+type ToolAuditStatus = "succeeded" | "failed" | "denied";
+
+async function recordToolRun(
+  env: Env,
+  userId: string,
+  agentId: string,
+  toolName: string,
+  status: ToolAuditStatus,
+  args: Record<string, unknown>,
+  startedAt: number,
+  result?: Record<string, unknown>,
+  errorCode?: string
+): Promise<void> {
+  if (!env.DB) return;
+  const operation = typeof args.operation === "string" ? args.operation.slice(0, 40) : "";
+  const inputSummary = toolName === "web_search"
+    ? "query_chars=" + (typeof args.query === "string" ? args.query.length : 0)
+    : toolName === "github_read"
+      ? [operation, typeof args.repo === "string" ? args.repo.slice(0, 120) : "",
+          typeof args.path === "string" ? args.path.slice(0, 240) : ""].filter(Boolean).join(" ")
+      : "argument_keys=" + Object.keys(args).slice(0, 8).join(",");
+  let resultSummary = "";
+  if (result && toolName === "github_read") {
+    const repositories = result.repositories;
+    resultSummary = Array.isArray(repositories)
+      ? "repositories=" + repositories.length
+      : "file_read=true; truncated=" + String(Boolean(result.truncated));
+  } else if (result && toolName === "web_search") {
+    resultSummary = "sources=" + (Array.isArray(result.sources) ? result.sources.length : 0)
+      + "; answer=" + String(typeof result.answer === "string" && result.answer.length > 0);
+  }
+  try {
+    await env.DB.prepare(
+      "INSERT INTO agent_tool_runs (id, user_id, agent_id, tool_name, status, input_summary, result_summary, error_code, duration_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(
+      crypto.randomUUID(), userId, agentId, toolName.slice(0, 80), status,
+      inputSummary.slice(0, 420), resultSummary.slice(0, 240),
+      errorCode ? errorCode.slice(0, 100) : null,
+      Math.max(0, Date.now() - startedAt), new Date().toISOString()
+    ).run();
+  } catch (error) {
+    console.warn("Could not persist agent tool audit", error instanceof Error ? error.message : "unknown_error");
+  }
+}
+
+
 function roleInstructions(agentId: string, original: string): string {
   const agent = AGENTS.find((item) => item.id === agentId);
   const group = agent?.group ?? "";
@@ -216,6 +262,16 @@ async function executeWebSearch(
 }
 
 export async function handleAgentRun(request: Request, env: Env, pathname: string): Promise<Response | null> {
+  if (pathname === "/v1/agents/tool-runs") {
+    if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+    if (!env.DB) return json({ error: "Tool audit storage is not configured" }, 503);
+    const auditUser = await requireUser(request, env);
+    if (!auditUser) return json({ error: "Authentication required" }, 401);
+    const rows = await env.DB.prepare(
+      "SELECT id, agent_id, tool_name, status, input_summary, result_summary, error_code, duration_ms, created_at FROM agent_tool_runs WHERE user_id = ? ORDER BY created_at DESC LIMIT 50"
+    ).bind(auditUser.id).all();
+    return json({ runs: rows.results || [] });
+  }
   const match = /^\/v1\/agents\/([a-z0-9_-]+)\/run$/.exec(pathname);
   if (!match) return null;
   if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -258,14 +314,23 @@ export async function handleAgentRun(request: Request, env: Env, pathname: strin
       const requested = parseToolCall(result.text);
       if (!requested) break;
       if (!agent.allowedTools.includes(requested.tool) || !["web_search", "github_read"].includes(requested.tool)) {
+        await recordToolRun(env, user.id, agent.id, requested.tool, "denied", requested.arguments, Date.now(), undefined, "tool_not_granted");
         result = await callBrain(provider, key, system + "\n\nA tool was requested but is not permitted for this agent. Answer without using tools and do not claim an external lookup was performed.", body.prompt.trim());
         break;
       }
+      const toolStartedAt = Date.now();
       let toolResult: Record<string, unknown>;
-      if (requested.tool === "web_search") {
-        toolResult = await executeWebSearch(env, user.id, requested.arguments.query);
-      } else {
-        toolResult = await executeGitHubRead(env, user.id, requested.arguments);
+      try {
+        if (requested.tool === "web_search") {
+          toolResult = await executeWebSearch(env, user.id, requested.arguments.query);
+        } else {
+          toolResult = await executeGitHubRead(env, user.id, requested.arguments);
+        }
+        await recordToolRun(env, user.id, agent.id, requested.tool, "succeeded", requested.arguments, toolStartedAt, toolResult);
+      } catch (toolError) {
+        const toolErrorCode = toolError instanceof Error ? toolError.message.split(":")[0] : "unknown_tool_error";
+        await recordToolRun(env, user.id, agent.id, requested.tool, "failed", requested.arguments, toolStartedAt, undefined, toolErrorCode);
+        throw toolError;
       }
       toolsUsed.push(requested.tool);
       const toolContext = [
