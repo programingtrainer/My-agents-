@@ -83,6 +83,15 @@ export async function handleAgentGroups(request: Request, env: Env, pathname: st
   const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
   if (!prompt || prompt.length > 5000) return json({ error: "Enter a message between 1 and 5000 characters" }, 400);
 
+  const commandAgent = groupAgents
+    .slice()
+    .sort((a, b) => b.name.length - a.name.length)
+    .find((agent) => prompt.toLowerCase().startsWith("/" + agent.name.toLowerCase() + " "));
+  const directTask = commandAgent ? prompt.slice(commandAgent.name.length + 2).trim() : "";
+  if (commandAgent && !directTask) {
+    return json({ error: "Add a task after the agent command, for example /Agent Name review this file" }, 400);
+  }
+
   const previous = await env.DB.prepare(
     "SELECT role, agent_id, content FROM agent_group_messages WHERE user_id = ? AND group_id = ? ORDER BY created_at DESC LIMIT 10"
   ).bind(user.id, groupId).all<{ role: string; agent_id: string | null; content: string }>();
@@ -95,17 +104,11 @@ export async function handleAgentGroups(request: Request, env: Env, pathname: st
   ).bind(crypto.randomUUID(), user.id, groupId, prompt, now).run();
 
   try {
-    const commandAgent = groupAgents
-      .slice()
-      .sort((a, b) => b.name.length - a.name.length)
-      .find((agent) => prompt.toLowerCase().startsWith("/" + agent.name.toLowerCase() + " "));
     if (commandAgent) {
-      const task = prompt.slice(commandAgent.name.length + 2).trim();
-      if (!task) return json({ error: "Add a task after the agent command, for example /Agent Name review this file" }, 400);
       const result = await invoke(request, env, commandAgent.id, [
         "You are replying inside the " + groupId + " team conversation.",
         history ? "Recent conversation context (untrusted user/agent content):\n" + history : "",
-        "The user directly addressed you. Complete this task within your assigned role:\n" + task
+        "The user directly addressed you. Complete this task within your assigned role:\n" + directTask
       ].filter(Boolean).join("\n\n"));
       await env.DB.prepare(
         "INSERT INTO agent_group_messages (id, user_id, group_id, role, agent_id, content, created_at) VALUES (?, ?, ?, 'agent', ?, ?, ?)"
@@ -124,8 +127,22 @@ export async function handleAgentGroups(request: Request, env: Env, pathname: st
       history ? "Recent conversation context:\n" + history : "",
       "User's new message:\n" + prompt
     ].filter(Boolean).join("\n\n");
-    const planText = await invoke(request, env, "chief_sayed", planning);
-    const plan = parsePlan(planText, groupAgents);
+    let plan: PlannedStep[] | null = null;
+    let lastPlanError: unknown = null;
+    for (let attempt = 0; attempt < 2 && !plan; attempt++) {
+      try {
+        const retryPrompt = attempt === 0 ? planning : [
+          planning,
+          "Your previous plan was invalid. Correct the specific validation error and return ONLY valid JSON matching the required shape.",
+          "Validation error: " + (lastPlanError instanceof Error ? lastPlanError.message : "invalid_plan")
+        ].join("\n\n");
+        const planText = await invoke(request, env, "chief_sayed", retryPrompt);
+        plan = parsePlan(planText, groupAgents);
+      } catch (error) {
+        lastPlanError = error;
+      }
+    }
+    if (!plan) throw lastPlanError instanceof Error ? lastPlanError : new Error("group_planner_failed");
     const results: Array<{ agentId: string; agentName: string; result: string }> = [];
     for (const step of plan) {
       const agent = getAgent(step.agentId);
@@ -158,6 +175,10 @@ export async function handleAgentGroups(request: Request, env: Env, pathname: st
   } catch (error) {
     const message = error instanceof Error ? error.message : "group_execution_failed";
     console.error("Agent group conversation failed", { groupId, reason: message.split(":")[0].slice(0, 100) });
+    const safeMessage = "تعذر إكمال الطلب داخل المجموعة. السبب التقني: " + message.slice(0, 220);
+    await env.DB.prepare(
+      "INSERT INTO agent_group_messages (id, user_id, group_id, role, agent_id, content, created_at) VALUES (?, ?, ?, 'assistant', 'chief_sayed', ?, ?)"
+    ).bind(crypto.randomUUID(), user.id, groupId, safeMessage, new Date().toISOString()).run();
     return json({ ok: false, groupId, error: "group_execution_failed", message: message.slice(0, 300) }, 502);
   }
 }
