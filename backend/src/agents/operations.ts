@@ -32,12 +32,21 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
     }), nowIso).run();
   }
 
+  // Keep operational history bounded; the API exposes the latest 24 hourly reports.
+  const retentionCutoff = new Date(scheduledAt - 30 * 86400000).toISOString();
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM agent_operations_reports WHERE created_at < ?").bind(retentionCutoff),
+    env.DB.prepare("DELETE FROM agent_operations_events WHERE created_at < ?").bind(retentionCutoff)
+  ]);
+
   if (!makeHourlyReport) return;
 
-  const periodStart = new Date(Date.UTC(
+  // The hourly cron fires at the top of the hour, so report the hour that just ended.
+  const currentHour = new Date(Date.UTC(
     now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), now.getUTCHours(), 0, 0, 0
-  )).toISOString();
-  const periodEnd = new Date(new Date(periodStart).getTime() + 60 * 60 * 1000).toISOString();
+  ));
+  const periodEnd = currentHour.toISOString();
+  const periodStart = new Date(currentHour.getTime() - 60 * 60 * 1000).toISOString();
   const users = await env.DB.prepare(
     "SELECT DISTINCT user_id FROM agent_tasks WHERE created_at >= ? OR updated_at >= ? LIMIT 1000"
   ).bind(new Date(scheduledAt - 30 * 86400000).toISOString(), new Date(scheduledAt - 30 * 86400000).toISOString()).all<{ user_id: string }>();
