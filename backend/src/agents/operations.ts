@@ -6,9 +6,10 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
   headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
 
-type StaleTask = { id: string; user_id: string; status: string; updated_at: string };\n
+type StaleTask = { id: string; user_id: string; status: string; updated_at: string };
+
 function pdfEscape(value: string): string {
-  return value.replace(/[^\\x20-\\x7E]/g, "?").replace(/[\\\\()]/g, "\\\\type StaleTask = { id: string; user_id: string; status: string; updated_at: string };");
+  return value.replace(/[^\x20-\x7E]/g, "?").replace(/[\\()]/g, "\\$&");
 }
 
 function buildHourlyPdfBase64(report: {
@@ -37,31 +38,30 @@ function buildHourlyPdfBase64(report: {
     commands.push("(" + pdfEscape(line) + ") Tj");
   }
   commands.push("ET");
-  const stream = commands.join("\\n") + "\\n";
+  const stream = commands.join("\n") + "\n";
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-    "<< /Length " + stream.length + " >>\\nstream\\n" + stream + "endstream"
+    "<< /Length " + stream.length + " >>\nstream\n" + stream + "endstream"
   ];
-  let document = "%PDF-1.4\\n";
+  let document = "%PDF-1.4\n";
   const offsets = [0];
   for (let index = 0; index < objects.length; index++) {
     offsets.push(document.length);
-    document += (index + 1) + " 0 obj\\n" + objects[index] + "\\nendobj\\n";
+    document += (index + 1) + " 0 obj\n" + objects[index] + "\nendobj\n";
   }
   const xrefOffset = document.length;
-  document += "xref\\n0 " + (objects.length + 1) + "\\n";
-  document += "0000000000 65535 f \\n";
+  document += "xref\n0 " + (objects.length + 1) + "\n";
+  document += "0000000000 65535 f \n";
   for (const offset of offsets.slice(1)) {
-    document += String(offset).padStart(10, "0") + " 00000 n \\n";
+    document += String(offset).padStart(10, "0") + " 00000 n \n";
   }
-  document += "trailer\\n<< /Size " + (objects.length + 1) + " /Root 1 0 R >>\\n";
-  document += "startxref\\n" + xrefOffset + "\\n%%EOF";
+  document += "trailer\n<< /Size " + (objects.length + 1) + " /Root 1 0 R >>\n";
+  document += "startxref\n" + xrefOffset + "\n%%EOF";
   return btoa(document);
 }
-
 
 export async function runScheduledOperations(env: Env, scheduledAt: number, makeHourlyReport: boolean): Promise<void> {
   if (!env.DB) throw new Error("operations_database_unavailable");
