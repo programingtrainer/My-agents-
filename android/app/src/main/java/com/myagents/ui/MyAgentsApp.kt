@@ -5,6 +5,13 @@ package com.myagents.ui
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
+import android.text.TextPaint
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
@@ -44,7 +51,7 @@ import kotlinx.coroutines.delay
 import org.json.JSONObject
 import org.json.JSONArray
 
-private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, INTEGRATIONS, ROUTER, GITHUB_REPO, TASKS, GROUPS, GROUP_CHAT, MEMORY, AGENTS, CHAT }
+private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, INTEGRATIONS, ROUTER, GITHUB_REPO, TASKS, OPERATIONS, GROUPS, GROUP_CHAT, MEMORY, AGENTS, CHAT }
 private data class Agent(val id:String,val name:String,val group:String,val center:String,val approval:Boolean)
 private data class AgentGroup(val id:String,val agentCount:Int,val agents:List<Pair<String,String>>)
 private data class GroupMessage(val id:String,val role:String,val agentId:String?,val content:String)
@@ -117,13 +124,14 @@ fun MyAgentsApp(){
        try{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(BuildConfig.API_BASE_URL.trimEnd('/')+"/")))}catch(_:Exception){message=s("تعذر فتح الموقع","Could not open website")}
       },{screen=AppScreen.PASSCODE})
       AppScreen.PASSCODE -> PasscodePanel(busy,message,{authenticate("/v1/boss-passcode/login",JSONObject().put("passcode",it))},{screen=AppScreen.LOGIN})
-      AppScreen.DASHBOARD -> Dashboard(agents,{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.ROUTER},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.TASKS},{screen=AppScreen.GROUPS},{screen=AppScreen.MEMORY},{screen=AppScreen.AGENTS},{selectedAgent=it;screen=AppScreen.CHAT},{
+      AppScreen.DASHBOARD -> Dashboard(agents,{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.ROUTER},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.TASKS},{screen=AppScreen.OPERATIONS},{screen=AppScreen.GROUPS},{screen=AppScreen.MEMORY},{screen=AppScreen.AGENTS},{selectedAgent=it;screen=AppScreen.CHAT},{
        scope.launch{try{token?.let{ApiClient.request("POST","/v1/auth/logout",token=it)}}catch(_:Exception){};SessionStore.clear(context);token=null;screen=AppScreen.LOGIN}
       })
       AppScreen.INTEGRATIONS -> Integrations(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.ROUTER -> Router(token.orEmpty(),null){screen=AppScreen.DASHBOARD}
       AppScreen.GITHUB_REPO -> GitHubRepositoryScreen(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.TASKS -> TaskCommandScreen(token.orEmpty()){screen=AppScreen.DASHBOARD}
+      AppScreen.OPERATIONS -> OperationsReportScreen(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.GROUPS -> AgentGroupDirectory(token.orEmpty(),{screen=AppScreen.DASHBOARD}){selectedGroup=it;screen=AppScreen.GROUP_CHAT}
       AppScreen.GROUP_CHAT -> selectedGroup?.let{AgentGroupChat(it,token.orEmpty()){screen=AppScreen.GROUPS}}?:run{screen=AppScreen.GROUPS}
       AppScreen.MEMORY -> AgentMemoryScreen(token.orEmpty(),agents){screen=AppScreen.DASHBOARD}
@@ -223,7 +231,7 @@ fun MyAgentsApp(){
   Button({submit(code)},Modifier.fillMaxWidth().height(50.dp),enabled=!busy&&code.isNotBlank()){Text(s("دخول","CONTINUE"))}
  }
 }
-@Composable private fun Dashboard(agents:List<Agent>,integrations:()->Unit,router:()->Unit,github:()->Unit,tasks:()->Unit,groups:()->Unit,memory:()->Unit,directory:()->Unit,openAgent:(Agent)->Unit,logout:()->Unit){
+@Composable private fun Dashboard(agents:List<Agent>,integrations:()->Unit,router:()->Unit,github:()->Unit,tasks:()->Unit,operations:()->Unit,groups:()->Unit,memory:()->Unit,directory:()->Unit,openAgent:(Agent)->Unit,logout:()->Unit){
  val sayed=agents.find{it.id=="chief_sayed"}
  val sarah=agents.find{it.id=="secretary_sarah"}
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -275,6 +283,7 @@ fun MyAgentsApp(){
   }
   ActionTile(s("مستودعات GitHub","GITHUB REPOSITORIES"),s("إنشاء مستودع ورفع ملفات المشروع","Create a repository for project files"),Modifier.fillMaxWidth(),github)
   ActionTile(s("مركز المهام الذكي","MULTI-AGENT TASK CENTER"),s("سيد يخطط ويوزع المهمة ويتابع نتائج الوكلاء","Sayed plans, delegates and combines agent results"),Modifier.fillMaxWidth(),tasks)
+  ActionTile(s("مركز التقارير والمراقبة","OPERATIONS & REPORTS"),s("تقارير ساعة بساعة وتنبيهات المهام المتوقفة","Hourly activity reports and stalled-task alerts"),Modifier.fillMaxWidth(),operations)
   ActionTile(s("محادثات المجموعات","AGENT GROUP CHATS"),s("تحدث مع الفريق أو وجّه الأمر لوكيل بالاسم","Talk to a team or address an agent by name"),Modifier.fillMaxWidth(),groups)
   ActionTile(s("ذاكرة الوكلاء","AGENT MEMORY"),s("احفظ معلومات ودروسًا دائمة للوكلاء والمجموعات","Save persistent notes for agents and teams"),Modifier.fillMaxWidth(),memory)
   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
@@ -1063,6 +1072,166 @@ fun MyAgentsApp(){
   }
  }
 }
+@Composable private fun OperationsReportScreen(token:String,back:()->Unit){
+ val scope=rememberCoroutineScope()
+ val context=LocalContext.current
+ var reports by remember{mutableStateOf<List<JSONObject>>(emptyList())}
+ var events by remember{mutableStateOf<List<JSONObject>>(emptyList())}
+ var loading by remember{mutableStateOf(true)}
+ var exporting by remember{mutableStateOf(false)}
+ var message by remember{mutableStateOf<String?>(null)}
+ var pdfText by remember{mutableStateOf("")}
+ val savePdf=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){uri->
+  if(uri!=null){
+   scope.launch{
+    exporting=true
+    try{
+     val pdf=buildOperationsPdf(pdfText)
+     context.contentResolver.openOutputStream(uri)?.use{pdf.writeTo(it)}?:throw IllegalStateException("Could not open destination")
+     pdf.close()
+     message=s("تم حفظ تقرير PDF بنجاح.","PDF report saved successfully.")
+    }catch(e:Exception){message=e.message?:s("تعذر إنشاء ملف PDF","Could not create PDF")}
+    finally{exporting=false}
+   }
+  }
+ }
+ suspend fun load(){
+  loading=true
+  try{
+   val response=ApiClient.request("GET","/v1/operations/reports",token=token)
+   val r=response.optJSONArray("reports")
+   val e=response.optJSONArray("events")
+   reports=(0 until (r?.length()?:0)).mapNotNull{r?.optJSONObject(it)}
+   events=(0 until (e?.length()?:0)).mapNotNull{e?.optJSONObject(it)}
+   message=null
+  }catch(e:Exception){message=e.message?:s("تعذر تحميل التقارير","Could not load reports")}
+  finally{loading=false}
+ }
+ LaunchedEffect(token){load()}
+ Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  PageHeader(s("مركز التقارير والمراقبة","OPERATIONS & REPORTS"),back)
+  Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF10243A)),shape=RoundedCornerShape(18.dp)){
+   Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+    Text("SARAH  /  OPERATIONS DESK",color=cyan,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelSmall)
+    Text(s("ملخصات تشغيل دورية","Scheduled operations snapshots"),color=Color.White,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge)
+    Text(s("يرصد النظام المهام التي لم تسجل تقدمًا لأكثر من 45 دقيقة، وينشئ ملخصًا لكل ساعة مكتملة. التنبيه لا يوقف المهمة تلقائيًا.","The monitor flags tasks with no progress for over 45 minutes and stores a snapshot for each completed hour. It does not automatically terminate a running task."),color=muted,style=MaterialTheme.typography.bodySmall)
+   }
+  }
+  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+   OutlinedButton(onClick={scope.launch{load()}},enabled=!loading,modifier=Modifier.weight(1f)){
+    Text(s("تحديث","REFRESH"))
+   }
+   Button(onClick={
+    val lines=buildString{
+     appendLine("MY AGENTS - OPERATIONS REPORT")
+     appendLine("Generated: "+java.time.Instant.now().toString())
+     appendLine()
+     appendLine("HOURLY REPORTS")
+     reports.forEach{item->
+      val report=runCatching{JSONObject(item.optString("reportJson","{}"))}.getOrDefault(JSONObject())
+      appendLine("Period: "+item.optString("periodStart")+" to "+item.optString("periodEnd"))
+      appendLine("Tasks updated: "+report.optInt("tasksUpdated"))
+      appendLine("Completed: "+report.optInt("completed"))
+      appendLine("Failed: "+report.optInt("failed"))
+      appendLine("Active: "+report.optInt("activeAtGeneration"))
+      appendLine("Stalled: "+report.optInt("stalledAtGeneration"))
+      appendLine()
+     }
+     appendLine("MONITORING EVENTS")
+     events.forEach{item->
+      val details=runCatching{JSONObject(item.optString("detailsJson","{}"))}.getOrDefault(JSONObject())
+      appendLine(item.optString("createdAt")+" | "+item.optString("eventType"))
+      appendLine("Task: "+item.optString("taskId"))
+      appendLine("Status: "+details.optString("status")+" | Age: "+details.optInt("ageMinutes")+" minutes")
+      appendLine(details.optString("note"))
+      appendLine()
+     }
+    }
+    pdfText=lines
+    savePdf.launch("my-agents-operations-report.pdf")
+   },enabled=!loading&&!exporting&&(reports.isNotEmpty()||events.isNotEmpty()),modifier=Modifier.weight(1f)){
+    Text(if(exporting)s("جارٍ التصدير...","EXPORTING...") else s("تصدير PDF","EXPORT PDF"))
+   }
+  }
+  if(message!=null)Text(message!!,color=if(message!!.contains("success")||message!!.contains("نجاح"))green else Color(0xFFFFC46B),style=MaterialTheme.typography.bodySmall)
+  if(loading)Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){CircularProgressIndicator()}
+  else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(9.dp)){
+   item{
+    Text(s("التقارير بالساعة","HOURLY REPORTS"),color=cyan,fontWeight=FontWeight.Bold)
+   }
+   if(reports.isEmpty()) item{
+    Text(s("لا توجد تقارير بعد. سيظهر أول تقرير بعد اكتمال أول ساعة مجدولة.","No reports yet. The first report appears after the next hourly schedule completes."),color=muted,style=MaterialTheme.typography.bodySmall)
+   }
+   items(reports){item->
+    val report=runCatching{JSONObject(item.optString("reportJson","{}"))}.getOrDefault(JSONObject())
+    Card(colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(14.dp)){
+     Column(Modifier.fillMaxWidth().padding(13.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+      Text(item.optString("periodStart"),color=cyan,fontWeight=FontWeight.SemiBold,style=MaterialTheme.typography.labelMedium)
+      Text(s("المهام المحدثة: ","Tasks updated: ")+report.optInt("tasksUpdated"),color=Color.White)
+      Text(s("مكتملة: ","Completed: ")+report.optInt("completed")+"  •  "+s("فاشلة: ","Failed: ")+report.optInt("failed"),color=muted,style=MaterialTheme.typography.bodySmall)
+      Text(s("نشطة وقت التقرير: ","Active at report: ")+report.optInt("activeAtGeneration")+"  •  "+s("متوقفة: ","Stalled: ")+report.optInt("stalledAtGeneration"),color=muted,style=MaterialTheme.typography.bodySmall)
+     }
+    }
+   }
+   item{
+    Spacer(Modifier.height(5.dp))
+    Text(s("أحداث المراقبة","MONITORING EVENTS"),color=cyan,fontWeight=FontWeight.Bold)
+   }
+   if(events.isEmpty()) item{Text(s("لا توجد أحداث مراقبة مسجلة.","No monitoring events recorded."),color=muted,style=MaterialTheme.typography.bodySmall)}
+   items(events){item->
+    val details=runCatching{JSONObject(item.optString("detailsJson","{}"))}.getOrDefault(JSONObject())
+    Card(colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(14.dp)){
+     Column(Modifier.fillMaxWidth().padding(13.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+      Text(item.optString("eventType").uppercase(),color=Color(0xFFFFC46B),fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelMedium)
+      Text(s("المهمة: ","Task: ")+item.optString("taskId"),color=Color.White,style=MaterialTheme.typography.bodySmall)
+      Text(s("الحالة: ","Status: ")+details.optString("status")+" • "+details.optInt("ageMinutes")+" "+s("دقيقة دون تقدم","minutes without progress"),color=muted,style=MaterialTheme.typography.bodySmall)
+     }
+    }
+   }
+  }
+ }
+}
+
+private fun buildOperationsPdf(content:String):PdfDocument{
+ val document=PdfDocument()
+ val pageWidth=595
+ val pageHeight=842
+ val margin=40
+ val textPaint=TextPaint(Paint.ANTI_ALIAS_FLAG).apply{
+  color=android.graphics.Color.BLACK
+  textSize=11.5f
+  typeface=Typeface.create("sans-serif",Typeface.NORMAL)
+ }
+ val layout=StaticLayout.Builder.obtain(content,0,content.length,textPaint,pageWidth-margin*2)
+  .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+  .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_RTL)
+  .setLineSpacing(4f,1f)
+  .build()
+ var firstLine=0
+ var pageNumber=1
+ while(firstLine<layout.lineCount){
+  var lastLine=firstLine
+  while(lastLine<layout.lineCount&&layout.getLineBottom(lastLine+1)-layout.getLineTop(firstLine)<=pageHeight-margin*2-30) lastLine++
+  if(lastLine==firstLine)lastLine++
+  val page=document.startPage(PdfDocument.PageInfo.Builder(pageWidth,pageHeight,pageNumber++).create())
+  val canvas=page.canvas
+  val headerPaint=Paint(Paint.ANTI_ALIAS_FLAG).apply{
+   color=android.graphics.Color.DKGRAY
+   textSize=10f
+   typeface=Typeface.create("sans-serif-medium",Typeface.BOLD)
+  }
+  canvas.drawText("MY AGENTS  /  OPERATIONS REPORT",margin.toFloat(),25f,headerPaint)
+  canvas.save()
+  canvas.clipRect(margin.toFloat(),margin.toFloat()+20,pageWidth-margin.toFloat(),pageHeight-margin.toFloat())
+  canvas.translate(margin.toFloat(),margin.toFloat()+20-layout.getLineTop(firstLine).toFloat())
+  layout.draw(canvas)
+  canvas.restore()
+  document.finishPage(page)
+  firstLine=lastLine
+ }
+ return document
+}
+
 @Composable private fun PageHeader(title:String,back:()->Unit){
  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
   TextButton(back){Text(s("رجوع","BACK"))}
