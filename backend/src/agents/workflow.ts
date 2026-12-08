@@ -74,8 +74,10 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
       });
 
       const plan = await step.do("plan-task", retryConfig, async () => {
-        if (task.plan_json) {
-          try { return validatePlan(JSON.parse(task.plan_json)); } catch { /* regenerate invalid stored plan */ }
+        const persisted = await this.env.DB?.prepare("SELECT plan_json FROM agent_tasks WHERE id = ? AND user_id = ?")
+          .bind(taskId, userId).first<{ plan_json: string | null }>();
+        if (persisted?.plan_json) {
+          try { return validatePlan(JSON.parse(persisted.plan_json)); } catch { /* regenerate invalid stored plan */ }
         }
         const catalog = AGENTS.filter((agent) => agent.enabled && !["chief_sayed", "secretary_sarah"].includes(agent.id))
           .map((agent) => ({ id: agent.id, group: agent.group }));
