@@ -440,6 +440,10 @@ fun MyAgentsApp(){
   if(messages.isNotEmpty()) listState.animateScrollToItem(if(sending) messages.size else messages.lastIndex)
  }
  fun send(){
+  if(attachments.isNotEmpty()){
+   attachmentNotice=s("المرفقات مختارة على الجهاز فقط؛ لا يمكن إرسالها قبل تفعيل خدمة الرفع الآمن.","Attachments are selected locally only and cannot be sent until secure upload is enabled.")
+   return
+  }
   val text=draft.trim()
   if(text.isEmpty()||sending)return
   val tempId=java.util.UUID.randomUUID().toString()
