@@ -1,4 +1,4 @@
-name = "my-agents-api"
+name = "my-agents"
 main = "src/index.ts"
 compatibility_date = "2026-12-07"
 
@@ -7,9 +7,6 @@ enabled = true
 
 [observability.traces]
 enabled = true
-
-[vars]
-APP_ENV = "development"
 
 [vars]
 APP_ENV = "production"
