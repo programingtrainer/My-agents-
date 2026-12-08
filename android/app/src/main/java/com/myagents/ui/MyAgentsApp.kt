@@ -43,8 +43,10 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.json.JSONArray
 
-private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, INTEGRATIONS, ROUTER, GITHUB_REPO, TASKS, AGENTS, CHAT }
+private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, INTEGRATIONS, ROUTER, GITHUB_REPO, TASKS, GROUPS, GROUP_CHAT, AGENTS, CHAT }
 private data class Agent(val id:String,val name:String,val group:String,val center:String,val approval:Boolean)
+private data class AgentGroup(val id:String,val agentCount:Int,val agents:List<Pair<String,String>>)
+private data class GroupMessage(val id:String,val role:String,val agentId:String?,val content:String)
 private data class ChatMessage(val id:String,val role:String,val content:String,val provider:String?=null,val model:String?=null,val pending:Boolean=false,val failed:Boolean=false)
 private data class LocalAttachment(val uri:Uri,val name:String,val mimeType:String?)
 private data class RepoSourceFile(val name:String,val content:String)
@@ -75,6 +77,7 @@ fun MyAgentsApp(){
  var message by remember { mutableStateOf<String?>(null) }
  var agents by remember { mutableStateOf<List<Agent>>(emptyList()) }
  var selectedAgent by remember { mutableStateOf<Agent?>(null) }
+ var selectedGroup by remember { mutableStateOf<AgentGroup?>(null) }
 
  LaunchedEffect(token){
   val t=token ?: return@LaunchedEffect
@@ -113,13 +116,15 @@ fun MyAgentsApp(){
        try{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(BuildConfig.API_BASE_URL.trimEnd('/')+"/")))}catch(_:Exception){message=s("تعذر فتح الموقع","Could not open website")}
       },{screen=AppScreen.PASSCODE})
       AppScreen.PASSCODE -> PasscodePanel(busy,message,{authenticate("/v1/boss-passcode/login",JSONObject().put("passcode",it))},{screen=AppScreen.LOGIN})
-      AppScreen.DASHBOARD -> Dashboard(agents,{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.ROUTER},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.TASKS},{screen=AppScreen.AGENTS},{selectedAgent=it;screen=AppScreen.CHAT},{
+      AppScreen.DASHBOARD -> Dashboard(agents,{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.ROUTER},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.TASKS},{screen=AppScreen.GROUPS},{screen=AppScreen.AGENTS},{selectedAgent=it;screen=AppScreen.CHAT},{
        scope.launch{try{token?.let{ApiClient.request("POST","/v1/auth/logout",token=it)}}catch(_:Exception){};SessionStore.clear(context);token=null;screen=AppScreen.LOGIN}
       })
       AppScreen.INTEGRATIONS -> Integrations(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.ROUTER -> Router(token.orEmpty(),null){screen=AppScreen.DASHBOARD}
       AppScreen.GITHUB_REPO -> GitHubRepositoryScreen(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.TASKS -> TaskCommandScreen(token.orEmpty()){screen=AppScreen.DASHBOARD}
+      AppScreen.GROUPS -> AgentGroupDirectory(token.orEmpty()){selectedGroup=it;screen=AppScreen.GROUP_CHAT}
+      AppScreen.GROUP_CHAT -> selectedGroup?.let{AgentGroupChat(it,token.orEmpty()){screen=AppScreen.GROUPS}}?:run{screen=AppScreen.GROUPS}
       AppScreen.AGENTS -> AgentDirectory(agents,{screen=AppScreen.DASHBOARD}){selectedAgent=it;screen=AppScreen.CHAT}
       AppScreen.CHAT -> selectedAgent?.let{AgentChat(it,token.orEmpty()){screen=AppScreen.AGENTS}}?:run{screen=AppScreen.AGENTS}
      }
@@ -216,7 +221,7 @@ fun MyAgentsApp(){
   Button({submit(code)},Modifier.fillMaxWidth().height(50.dp),enabled=!busy&&code.isNotBlank()){Text(s("دخول","CONTINUE"))}
  }
 }
-@Composable private fun Dashboard(agents:List<Agent>,integrations:()->Unit,router:()->Unit,github:()->Unit,tasks:()->Unit,directory:()->Unit,openAgent:(Agent)->Unit,logout:()->Unit){
+@Composable private fun Dashboard(agents:List<Agent>,integrations:()->Unit,router:()->Unit,github:()->Unit,tasks:()->Unit,groups:()->Unit,directory:()->Unit,openAgent:(Agent)->Unit,logout:()->Unit){
  val sayed=agents.find{it.id=="chief_sayed"}
  val sarah=agents.find{it.id=="secretary_sarah"}
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -268,6 +273,7 @@ fun MyAgentsApp(){
   }
   ActionTile(s("مستودعات GitHub","GITHUB REPOSITORIES"),s("إنشاء مستودع ورفع ملفات المشروع","Create a repository for project files"),Modifier.fillMaxWidth(),github)
   ActionTile(s("مركز المهام الذكي","MULTI-AGENT TASK CENTER"),s("سيد يخطط ويوزع المهمة ويتابع نتائج الوكلاء","Sayed plans, delegates and combines agent results"),Modifier.fillMaxWidth(),tasks)
+  ActionTile(s("محادثات المجموعات","AGENT GROUP CHATS"),s("تحدث مع الفريق أو وجّه الأمر لوكيل بالاسم","Talk to a team or address an agent by name"),Modifier.fillMaxWidth(),groups)
   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
    Text(s("فريق القيادة","LEADERSHIP TEAM"),color=Color.White,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
    TextButton(directory){Text(s("كل الوكلاء ←","ALL AGENTS →"),color=cyan,style=MaterialTheme.typography.labelMedium)}
