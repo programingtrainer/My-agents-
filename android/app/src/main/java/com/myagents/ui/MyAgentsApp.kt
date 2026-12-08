@@ -203,15 +203,46 @@ fun MyAgentsApp(){
  }
 }
 @Composable private fun AgentProfile(agent:Agent,token:String,back:()->Unit){
+ val scope=rememberCoroutineScope()
+ var task by remember{mutableStateOf("")}
+ var result by remember{mutableStateOf<String?>(null)}
+ var model by remember{mutableStateOf<String?>(null)}
+ var error by remember{mutableStateOf<String?>(null)}
+ var running by remember{mutableStateOf(false)}
  Column(Modifier.fillMaxSize()){
   PageHeader(agent.name.uppercase(),back)
-  Card(colors=CardDefaults.cardColors(containerColor=panel)){Column(Modifier.padding(15.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-   Text("AGENT PROFILE",color=cyan);Text(agent.name,color=Color.White,style=MaterialTheme.typography.headlineSmall)
-   Text("ID: "+agent.id,color=muted);Text("Group: "+agent.group,color=muted);Text("Center: "+agent.center,color=muted)
+  Card(colors=CardDefaults.cardColors(containerColor=panel)){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+   Text("AGENT PROFILE",color=cyan)
+   Text(agent.name,color=Color.White,style=MaterialTheme.typography.headlineSmall)
+   Text("ID: "+agent.id+"  •  "+agent.group,color=muted)
+   Text("Center: "+agent.center,color=muted)
    Text(if(agent.approval)"External actions require your approval." else "Approval not required",color=Color(0xFF65E6B3))
   }}
   Spacer(Modifier.height(10.dp))
-  Router(token,agent,back)
+  Text("ASSIGN A REAL TASK",color=cyan,style=MaterialTheme.typography.labelLarge)
+  Text("The selected AI provider will process this task. Add its API key first in API Center.",color=muted,style=MaterialTheme.typography.bodySmall)
+  Spacer(Modifier.height(6.dp))
+  OutlinedTextField(task,{task=it},Modifier.fillMaxWidth().weight(0.7f,false),label={Text("Describe the task for "+agent.name)},minLines=3,maxLines=6)
+  Button({scope.launch{
+   running=true;error=null;result=null;model=null
+   try{
+    val response=ApiClient.request("POST","/v1/agents/"+agent.id+"/run",JSONObject().put("prompt",task),token)
+    result=response.optString("result")
+    model=response.optString("provider")+" • "+response.optString("model")
+   }catch(e:Exception){error=e.message?: "Agent could not run"}
+   finally{running=false}
+  }},Modifier.fillMaxWidth(),enabled=!running&&task.isNotBlank()){
+   if(running)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Text("▶ RUN AGENT")
+  }
+  if(error!=null)Text(error!!,color=Color(0xFFFF8A80),style=MaterialTheme.typography.bodySmall)
+  if(model!=null)Text("Completed by "+model,color=Color(0xFF65E6B3),style=MaterialTheme.typography.labelMedium)
+  if(result!=null)Card(Modifier.fillMaxWidth().weight(1f),colors=CardDefaults.cardColors(containerColor=panel)){
+   Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(14.dp)){
+    Text("AGENT RESULT",color=cyan,style=MaterialTheme.typography.labelLarge)
+    Spacer(Modifier.height(8.dp))
+    Text(result!!,color=Color.White,style=MaterialTheme.typography.bodyMedium)
+   }
+  }
  }
 }
 @Composable private fun PageHeader(title:String,back:()->Unit){
