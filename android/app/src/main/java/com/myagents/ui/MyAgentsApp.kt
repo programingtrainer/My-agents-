@@ -1,5 +1,7 @@
 package com.myagents.ui
 
+// Android build verification after chat and dashboard UI updates.
+
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.*
