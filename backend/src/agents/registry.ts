@@ -164,7 +164,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Knowledge Curator. Assist only with the information function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": [],
+    "allowedTools": ["web_search"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -175,7 +175,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Research Librarian. Assist only with the information function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": [],
+    "allowedTools": ["web_search"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -637,7 +637,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "innovation_center",
     "instructions": "You are Product Researcher. Assist only with the innovation center function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": [],
+    "allowedTools": ["web_search"],
     "requiresApproval": true,
     "enabled": true
   },
