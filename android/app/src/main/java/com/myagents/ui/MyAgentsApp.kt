@@ -43,7 +43,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.json.JSONArray
 
-private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, INTEGRATIONS, ROUTER, GITHUB_REPO, TASKS, GROUPS, GROUP_CHAT, AGENTS, CHAT }
+private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, INTEGRATIONS, ROUTER, GITHUB_REPO, TASKS, GROUPS, GROUP_CHAT, MEMORY, AGENTS, CHAT }
 private data class Agent(val id:String,val name:String,val group:String,val center:String,val approval:Boolean)
 private data class AgentGroup(val id:String,val agentCount:Int,val agents:List<Pair<String,String>>)
 private data class GroupMessage(val id:String,val role:String,val agentId:String?,val content:String)
@@ -116,7 +116,7 @@ fun MyAgentsApp(){
        try{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(BuildConfig.API_BASE_URL.trimEnd('/')+"/")))}catch(_:Exception){message=s("تعذر فتح الموقع","Could not open website")}
       },{screen=AppScreen.PASSCODE})
       AppScreen.PASSCODE -> PasscodePanel(busy,message,{authenticate("/v1/boss-passcode/login",JSONObject().put("passcode",it))},{screen=AppScreen.LOGIN})
-      AppScreen.DASHBOARD -> Dashboard(agents,{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.ROUTER},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.TASKS},{screen=AppScreen.GROUPS},{screen=AppScreen.AGENTS},{selectedAgent=it;screen=AppScreen.CHAT},{
+      AppScreen.DASHBOARD -> Dashboard(agents,{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.ROUTER},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.TASKS},{screen=AppScreen.GROUPS},{screen=AppScreen.MEMORY},{screen=AppScreen.AGENTS},{selectedAgent=it;screen=AppScreen.CHAT},{
        scope.launch{try{token?.let{ApiClient.request("POST","/v1/auth/logout",token=it)}}catch(_:Exception){};SessionStore.clear(context);token=null;screen=AppScreen.LOGIN}
       })
       AppScreen.INTEGRATIONS -> Integrations(token.orEmpty()){screen=AppScreen.DASHBOARD}
@@ -125,6 +125,7 @@ fun MyAgentsApp(){
       AppScreen.TASKS -> TaskCommandScreen(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.GROUPS -> AgentGroupDirectory(token.orEmpty(),{screen=AppScreen.DASHBOARD}){selectedGroup=it;screen=AppScreen.GROUP_CHAT}
       AppScreen.GROUP_CHAT -> selectedGroup?.let{AgentGroupChat(it,token.orEmpty()){screen=AppScreen.GROUPS}}?:run{screen=AppScreen.GROUPS}
+      AppScreen.MEMORY -> AgentMemoryScreen(token.orEmpty(),agents){screen=AppScreen.DASHBOARD}
       AppScreen.AGENTS -> AgentDirectory(agents,{screen=AppScreen.DASHBOARD}){selectedAgent=it;screen=AppScreen.CHAT}
       AppScreen.CHAT -> selectedAgent?.let{AgentChat(it,token.orEmpty()){screen=AppScreen.AGENTS}}?:run{screen=AppScreen.AGENTS}
      }
@@ -221,7 +222,7 @@ fun MyAgentsApp(){
   Button({submit(code)},Modifier.fillMaxWidth().height(50.dp),enabled=!busy&&code.isNotBlank()){Text(s("دخول","CONTINUE"))}
  }
 }
-@Composable private fun Dashboard(agents:List<Agent>,integrations:()->Unit,router:()->Unit,github:()->Unit,tasks:()->Unit,groups:()->Unit,directory:()->Unit,openAgent:(Agent)->Unit,logout:()->Unit){
+@Composable private fun Dashboard(agents:List<Agent>,integrations:()->Unit,router:()->Unit,github:()->Unit,tasks:()->Unit,groups:()->Unit,memory:()->Unit,directory:()->Unit,openAgent:(Agent)->Unit,logout:()->Unit){
  val sayed=agents.find{it.id=="chief_sayed"}
  val sarah=agents.find{it.id=="secretary_sarah"}
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -274,6 +275,7 @@ fun MyAgentsApp(){
   ActionTile(s("مستودعات GitHub","GITHUB REPOSITORIES"),s("إنشاء مستودع ورفع ملفات المشروع","Create a repository for project files"),Modifier.fillMaxWidth(),github)
   ActionTile(s("مركز المهام الذكي","MULTI-AGENT TASK CENTER"),s("سيد يخطط ويوزع المهمة ويتابع نتائج الوكلاء","Sayed plans, delegates and combines agent results"),Modifier.fillMaxWidth(),tasks)
   ActionTile(s("محادثات المجموعات","AGENT GROUP CHATS"),s("تحدث مع الفريق أو وجّه الأمر لوكيل بالاسم","Talk to a team or address an agent by name"),Modifier.fillMaxWidth(),groups)
+  ActionTile(s("ذاكرة الوكلاء","AGENT MEMORY"),s("احفظ معلومات ودروسًا دائمة للوكلاء والمجموعات","Save persistent notes for agents and teams"),Modifier.fillMaxWidth(),memory)
   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
    Text(s("فريق القيادة","LEADERSHIP TEAM"),color=Color.White,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
    TextButton(directory){Text(s("كل الوكلاء ←","ALL AGENTS →"),color=cyan,style=MaterialTheme.typography.labelMedium)}
@@ -304,6 +306,110 @@ fun MyAgentsApp(){
   TextButton(logout,Modifier.align(Alignment.End)){Text(s("تسجيل الخروج","SIGN OUT"),color=muted)}
  }
 }
+
+@Composable private fun AgentMemoryScreen(token:String,agents:List<Agent>,back:()->Unit){
+ val scope=rememberCoroutineScope()
+ var memories by remember{mutableStateOf<List<JSONObject>>(emptyList())}
+ var loading by remember{mutableStateOf(true)}
+ var busy by remember{mutableStateOf(false)}
+ var error by remember{mutableStateOf<String?>(null)}
+ var title by remember{mutableStateOf("")}
+ var content by remember{mutableStateOf("")}
+ var tags by remember{mutableStateOf("")}
+ var importance by remember{mutableFloatStateOf(3f)}
+ var scopeType by remember{mutableStateOf("group")}
+ val groups=agents.map{it.group}.distinct().sorted()
+ val scopes=if(scopeType=="agent") agents.filter{it.id!="chief_sayed"&&it.id!="secretary_sarah"}.map{it.id to it.name} else groups.map{it to it.replace('_',' ').uppercase()}
+ var scopeId by remember{mutableStateOf(groups.firstOrNull().orEmpty())}
+ var expanded by remember{mutableStateOf(false)}
+ suspend fun loadMemories(){
+  loading=true
+  try{
+   val result=ApiClient.request("GET","/v1/memory",token=token).optJSONArray("memories")
+   memories=(0 until (result?.length()?:0)).mapNotNull{result?.optJSONObject(it)}
+   error=null
+  }catch(e:Exception){error=e.message?:s("تعذر تحميل الذاكرة","Could not load memory")}
+  finally{loading=false}
+ }
+ LaunchedEffect(token){loadMemories()}
+ LaunchedEffect(scopeType,agents){
+  val options=if(scopeType=="agent") agents.filter{it.id!="chief_sayed"&&it.id!="secretary_sarah"}.map{it.id} else groups
+  if(scopeId !in options) scopeId=options.firstOrNull().orEmpty()
+ }
+ Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  PageHeader(s("ذاكرة الوكلاء","AGENT MEMORY"),back)
+  Text(s("احفظ ملاحظات دائمة. الذاكرة الخاصة بالوكيل لا يراها إلا هذا الوكيل، وذاكرة المجموعة متاحة لوكلائها. كل البيانات معزولة حسب حسابك.","Save durable notes. Agent memories are private to that agent; group memories are shared only with agents in that group. All records are isolated to your account."),color=muted,style=MaterialTheme.typography.bodySmall)
+  Card(colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(18.dp)){
+   Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
+    Text(s("إضافة ذاكرة جديدة","ADD A MEMORY"),color=cyan,fontWeight=FontWeight.Bold)
+    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+     FilterChip(selected=scopeType=="group",onClick={scopeType="group"},label={Text(s("مجموعة","GROUP"))})
+     FilterChip(selected=scopeType=="agent",onClick={scopeType="agent"},label={Text(s("وكيل","AGENT"))})
+    }
+    Box{
+     OutlinedButton(onClick={expanded=true},Modifier.fillMaxWidth(),enabled=scopes.isNotEmpty()){
+      Text(scopes.find{it.first==scopeId}?.second?:scopeId.ifBlank{s("اختر النطاق","Choose scope")},color=Color.White)
+     }
+     DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){
+      scopes.forEach{(id,label)->
+       DropdownMenuItem(text={Text(label)},onClick={scopeId=id;expanded=false})
+      }
+     }
+    }
+    OutlinedTextField(title,{title=it},Modifier.fillMaxWidth(),label={Text(s("عنوان الذاكرة","Memory title"))},singleLine=true)
+    OutlinedTextField(content,{content=it},Modifier.fillMaxWidth(),label={Text(s("المعلومة أو الدرس","Memory content"))},minLines=3,maxLines=5)
+    OutlinedTextField(tags,{tags=it},Modifier.fillMaxWidth(),label={Text(s("وسوم مفصولة بفواصل (اختياري)","Tags, comma separated (optional)"))},singleLine=true)
+    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+     Text(s("الأهمية","IMPORTANCE")+": "+importance.toInt(),color=muted)
+     Slider(value=importance,onValueChange={importance=it},valueRange=1f..5f,steps=3,modifier=Modifier.weight(1f))
+    }
+    Button(onClick={scope.launch{
+     busy=true;error=null
+     try{
+      val tagArray=JSONArray()
+      tags.split(',').map{it.trim()}.filter{it.isNotBlank()}.take(10).forEach{tagArray.put(it)}
+      val body=JSONObject().put("scopeType",scopeType).put("scopeId",scopeId).put("title",title.trim()).put("content",content.trim()).put("tags",tagArray).put("importance",importance.toInt())
+      ApiClient.request("POST","/v1/memory",body,token)
+      title="";content="";tags=""
+      loadMemories()
+     }catch(e:Exception){error=e.message?:s("تعذر حفظ الذاكرة","Could not save memory")}
+     finally{busy=false}
+    }},Modifier.fillMaxWidth(),enabled=!busy&&scopeId.isNotBlank()&&content.isNotBlank(),shape=RoundedCornerShape(12.dp)){
+     if(busy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Text(s("حفظ الذاكرة","SAVE MEMORY"))
+    }
+   }
+  }
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+   Text(s("الذكريات المحفوظة","SAVED MEMORIES"),color=Color.White,fontWeight=FontWeight.Bold)
+   TextButton(onClick={scope.launch{loadMemories()}},enabled=!loading){Text(s("تحديث","REFRESH"),color=cyan)}
+  }
+  if(error!=null)Text(error!!,color=Color(0xFFFFC46B),style=MaterialTheme.typography.bodySmall)
+  if(loading)Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){CircularProgressIndicator(color=cyan)}
+  else if(memories.isEmpty())Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){Text(s("لا توجد ذكريات محفوظة حتى الآن.","No memories saved yet."),color=muted)}
+  else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
+   items(memories,key={it.optString("id")}){item->
+    Card(colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(15.dp)){
+     Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+      Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+       Text(item.optString("title").ifBlank{s("بدون عنوان","Untitled")},Modifier.weight(1f),color=Color.White,fontWeight=FontWeight.SemiBold)
+       Text("★ "+item.optInt("importance",3),color=cyan,style=MaterialTheme.typography.labelSmall)
+      }
+      Text(item.optString("content"),color=Color(0xFFD5E1EF),style=MaterialTheme.typography.bodySmall)
+      val kind=item.optString("scopeType")
+      val scopeLabel=if(kind=="agent") agents.find{it.id==item.optString("scopeId")}?.name?:item.optString("scopeId") else item.optString("scopeId").replace('_',' ').uppercase()
+      Text((if(kind=="agent")"AGENT · " else "GROUP · ")+scopeLabel,color=muted,style=MaterialTheme.typography.labelSmall)
+      if(item.optString("tags").isNotBlank())Text(item.optString("tags"),color=muted,style=MaterialTheme.typography.labelSmall)
+      TextButton(onClick={scope.launch{
+       try{ApiClient.request("DELETE","/v1/memory/"+item.optString("id"),token=token);memories=memories.filterNot{it.optString("id")==item.optString("id")}}
+       catch(e:Exception){error=e.message?:s("تعذر حذف الذاكرة","Could not delete memory")}
+      }},modifier=Modifier.align(Alignment.End)){Text(s("حذف","DELETE"),color=Color(0xFFFF8A80))}
+     }
+    }
+   }
+  }
+ }
+}
+
 @Composable private fun AgentGroupDirectory(token:String,back:()->Unit,openGroup:(AgentGroup)->Unit){
  var groups by remember{mutableStateOf<List<AgentGroup>>(emptyList())}
  var loading by remember{mutableStateOf(true)}
