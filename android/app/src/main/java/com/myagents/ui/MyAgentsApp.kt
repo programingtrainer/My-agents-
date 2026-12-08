@@ -532,13 +532,17 @@ fun MyAgentsApp(){
  var correction by remember{mutableStateOf("")}
  var rated by remember{mutableStateOf(false)}
  var taskHistory by remember{mutableStateOf<List<JSONObject>>(emptyList())}
+ var activeTaskCount by remember{mutableIntStateOf(0)}
+ val activeTaskLimit=3
  var taskDetail by remember{mutableStateOf<JSONObject?>(null)}
  var historyLoading by remember{mutableStateOf(false)}
 
  suspend fun loadHistory(){
   historyLoading=true
   try{
-   val rows=ApiClient.request("GET","/v1/tasks",token=token).optJSONArray("tasks")
+   val response=ApiClient.request("GET","/v1/tasks",token=token)
+   val rows=response.optJSONArray("tasks")
+   activeTaskCount=response.optInt("activeTaskCount",0)
    taskHistory=(0 until (rows?.length()?:0)).mapNotNull{rows?.optJSONObject(it)}
   }finally{historyLoading=false}
  }
@@ -625,7 +629,9 @@ fun MyAgentsApp(){
   PageHeader(s("مركز تنفيذ المهام","MULTI-AGENT TASK CENTER"),back)
   Text(s("سيد يخطط للمهمة ويختار الوكلاء المتخصصين ويمرر نتائجهم لبعض ثم يجمع الإجابة.","Sayed plans the task, selects specialists, shares their findings, and synthesizes the result."),color=muted,style=MaterialTheme.typography.bodySmall)
   OutlinedTextField(prompt,{prompt=it},Modifier.fillMaxWidth(),label={Text(s("اكتب المهمة","Describe your task"))},minLines=4,maxLines=7,shape=RoundedCornerShape(13.dp))
-  Button({runTask()},Modifier.fillMaxWidth(),enabled=!busy&&prompt.isNotBlank(),shape=RoundedCornerShape(13.dp)){
+  Text(s("المهام النشطة: $activeTaskCount / $activeTaskLimit","Active tasks: $activeTaskCount / $activeTaskLimit"),color=if(activeTaskCount>=activeTaskLimit)Color(0xFFFFB36B) else muted,style=MaterialTheme.typography.bodySmall)
+  if(activeTaskCount>=activeTaskLimit)Text(s("وصلت للحد الأقصى. انتظر انتهاء مهمة قبل بدء مهمة جديدة.","You have reached the limit. Wait for a task to finish before starting another."),color=Color(0xFFFFB36B),style=MaterialTheme.typography.bodySmall)
+  Button({runTask()},Modifier.fillMaxWidth(),enabled=!busy&&prompt.isNotBlank()&&activeTaskCount<activeTaskLimit,shape=RoundedCornerShape(13.dp)){
    if(busy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp,color=Color.White) else Text(s("ابدأ تنفيذ المهمة","RUN TASK"))
   }
   if(taskId!=null && taskDetail?.optJSONObject("task")?.optString("status") !in listOf("completed","failed")){
