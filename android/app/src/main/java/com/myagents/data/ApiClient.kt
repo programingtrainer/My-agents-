@@ -26,7 +26,7 @@ object ApiClient {
         val connection = (URL(baseUrl + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 15_000
-            readTimeout = 15_000
+            readTimeout = 120_000
             setRequestProperty("Accept", "application/json")
             token?.let { setRequestProperty("Authorization", "Bearer $it") }
         }
@@ -45,7 +45,7 @@ object ApiClient {
             val responseText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             val response = if (responseText.isBlank()) JSONObject() else JSONObject(responseText)
             if (status !in 200..299) {
-                throw ApiException(response.optString("error").ifBlank { "Request failed ($status)" })
+                throw ApiException(response.optString("message").takeIf { it.isNotBlank() } ?: response.optString("error").ifBlank { "Request failed ($status)" })
             }
             response
         } finally {
