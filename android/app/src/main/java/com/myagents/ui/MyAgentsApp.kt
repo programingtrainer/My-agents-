@@ -286,73 +286,132 @@ fun MyAgentsApp(){
  val scope=rememberCoroutineScope()
  var messages by remember(agent.id){mutableStateOf<List<ChatMessage>>(emptyList())}
  var draft by remember{mutableStateOf("")}
- var loading by remember{mutableStateOf(false)}
+ var loading by remember{mutableStateOf(true)}
  var sending by remember{mutableStateOf(false)}
  var error by remember{mutableStateOf<String?>(null)}
  val listState= rememberLazyListState()
+
  suspend fun load(){
   loading=true
   try{
    val r=ApiClient.request("GET","/v1/agents/"+agent.id+"/chat",token=token)
    val a=r.optJSONArray("messages")
-   messages=(0 until (a?.length()?:0)).mapNotNull{i->val x=a?.optJSONObject(i)?:return@mapNotNull null;ChatMessage(x.optString("id"),x.optString("role"),x.optString("content"),x.optString("provider").takeIf{it.isNotBlank()&&it!="null"},x.optString("model").takeIf{it.isNotBlank()&&it!="null"})}
-  }catch(e:Exception){error=e.message?:s("تعذر تحميل المحادثة","Could not load chat")}finally{loading=false}
+   messages=(0 until (a?.length()?:0)).mapNotNull{i->
+    val x=a?.optJSONObject(i)?:return@mapNotNull null
+    ChatMessage(x.optString("id"),x.optString("role"),x.optString("content"),
+     x.optString("provider").takeIf{it.isNotBlank()&&it!="null"},
+     x.optString("model").takeIf{it.isNotBlank()&&it!="null"})
+   }
+   error=null
+  }catch(e:Exception){error=e.message?:s("تعذر تحميل المحادثة","Could not load chat")}
+  finally{loading=false}
  }
  LaunchedEffect(agent.id,token){load()}
- LaunchedEffect(messages.size,sending){if(messages.isNotEmpty())listState.animateScrollToItem(messages.lastIndex)}
+ LaunchedEffect(messages.size,sending){
+  if(messages.isNotEmpty()) listState.animateScrollToItem(if(sending) messages.size else messages.lastIndex)
+ }
  fun send(){
   val text=draft.trim()
   if(text.isEmpty()||sending)return
+  val tempId=java.util.UUID.randomUUID().toString()
   draft=""
-  val localId="pending-"+System.nanoTime().toString()
-  messages=messages+ChatMessage(localId,"user",text)
+  error=null
+  messages=messages.filterNot{it.failed&&it.content==text}+ChatMessage(tempId,"user",text,pending=true)
   scope.launch{
-   sending=true;error=null
+   sending=true
    try{
     val r=ApiClient.request("POST","/v1/agents/"+agent.id+"/chat",JSONObject().put("prompt",text),token)
-    val u=r.optJSONObject("userMessage");val a=r.optJSONObject("assistantMessage")
-    if(u!=null&&a!=null){
-     messages=messages.filterNot{it.id==localId}+ChatMessage(u.optString("id"),"user",u.optString("content"))+ChatMessage(a.optString("id"),"assistant",a.optString("content"),r.optString("provider"),r.optString("model"))
-    }else load()
+    val u=r.optJSONObject("userMessage")
+    val a=r.optJSONObject("assistantMessage")
+    val userContent=u?.optString("content").orEmpty()
+    val answer=a?.optString("content").orEmpty()
+    if(u==null||a==null||userContent.isBlank()||answer.isBlank()) throw IllegalStateException(s("وصل رد غير مكتمل من الخادم","The server returned an incomplete chat response"))
+    val userItem=ChatMessage(u.optString("id"),"user",userContent)
+    val assistantItem=ChatMessage(a.optString("id"),"assistant",answer,
+     r.optString("provider").takeIf{it.isNotBlank()&&it!="null"},
+     r.optString("model").takeIf{it.isNotBlank()&&it!="null"})
+    messages=messages.filterNot{it.id==tempId}+userItem+assistantItem
    }catch(e:Exception){
-    messages=messages.map{if(it.id==localId)it.copy(failed=true) else it}
+    messages=messages.map{if(it.id==tempId)it.copy(pending=false,failed=true) else it}
     draft=text
-    error=e.message?:s("لم يتمكن الإيجينت من الرد","The agent could not respond")
-   }
-   finally{sending=false}
+    error=e.message?:s("تعذر إرسال الرسالة","Message could not be sent")
+   }finally{sending=false}
   }
  }
- Column(Modifier.fillMaxSize()){
-  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-   TextButton(back){Text(s("رجوع","BACK"))}
-   Column(Modifier.weight(1f)){
-    Text(displayAgentName(agent.name),color=Color.White,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge)
-    Text(groupName(agent.group),color=muted,style=MaterialTheme.typography.bodySmall)
-   }
-   TextButton({scope.launch{load()}}){Text(s("تحديث","REFRESH"))}
-   }
-  }
-  Spacer(Modifier.height(10.dp))
-  HorizontalDivider(color=Color(0xFF26364B))
-  if(messages.isEmpty()&&!loading){
-   Column(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
-    Text(displayAgentName(agent.name),color=cyan,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
-    Text(s("ابدأ محادثتك مع الإيجينت. اكتب مهمتك بالأسفل.","Start a conversation with this agent. Type below."),color=muted)
-    Spacer(Modifier.height(10.dp))
-    Text(s("سيستخدم العقل الذي اخترته في الراوتر.","The agent will use the brain selected in Router."),color=muted,style=MaterialTheme.typography.bodySmall)
-   }
-  }else{
-   LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=listState,contentPadding=PaddingValues(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-    items(messages,key={it.id}){m->ChatBubble(m)}
-    if(sending)item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Start){Surface(color=panel2,shape=RoundedCornerShape(16.dp)){Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically){CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp);Spacer(Modifier.width(9.dp));Text(s("الإيجينت يفكر...","Agent is thinking..."),color=muted)}}}}
+ Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  Surface(color=panel,shape=RoundedCornerShape(20.dp),modifier=Modifier.fillMaxWidth(),shadowElevation=4.dp){
+   Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=13.dp),verticalAlignment=Alignment.CenterVertically){
+    TextButton(back,contentPadding=PaddingValues(horizontal=8.dp,vertical=7.dp)){Text(s("رجوع","BACK"),color=muted)}
+    Surface(color=Color(0xFF12334A),shape=RoundedCornerShape(14.dp)){
+     Text(displayAgentName(agent.name).take(1).uppercase(),Modifier.padding(horizontal=15.dp,vertical=12.dp),color=cyan,fontWeight=FontWeight.Black,style=MaterialTheme.typography.titleLarge)
+    }
+    Spacer(Modifier.width(11.dp))
+    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+     Text(displayAgentName(agent.name),color=Color.White,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleMedium)
+     Text(groupName(agent.group),color=muted,style=MaterialTheme.typography.labelSmall)
+    }
+    Surface(color=Color(0xFF12352F),shape=RoundedCornerShape(50.dp)){
+     Text(s("وحدة محادثة","CHAT CONSOLE"),Modifier.padding(horizontal=9.dp,vertical=6.dp),color=green,fontSize=9.sp,fontWeight=FontWeight.Bold)
+    }
    }
   }
-  if(error!=null)Text(error!!,Modifier.fillMaxWidth().padding(vertical=5.dp),color=Color(0xFFFF8A80),style=MaterialTheme.typography.bodySmall)
-  Surface(color=panel,shape=RoundedCornerShape(18.dp),modifier=Modifier.fillMaxWidth(),shadowElevation=5.dp){
-   Row(Modifier.padding(8.dp),verticalAlignment=Alignment.Bottom){
-    OutlinedTextField(draft,{draft=it},Modifier.weight(1f),placeholder={Text(s("اكتب رسالتك...","Message your agent..."))},maxLines=5,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Send),keyboardActions=KeyboardActions(onSend={send()}))
-    Spacer(Modifier.width(7.dp))
-    Button({send()},enabled=!sending&&draft.isNotBlank(),modifier=Modifier.height(52.dp),shape=RoundedCornerShape(13.dp)){Text(s("إرسال","SEND"))}
+  if(error!=null){
+   Surface(color=Color(0xFF3A2028),shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()){
+    Row(Modifier.padding(11.dp),verticalAlignment=Alignment.CenterVertically){
+     Text(error!!,Modifier.weight(1f),color=Color(0xFFFFB7B0),style=MaterialTheme.typography.bodySmall)
+     TextButton({scope.launch{load()}}){Text(s("إعادة تحميل","RELOAD"),color=Color(0xFFFFC4BE))}
+    }
+   }
+  }
+  Box(Modifier.weight(1f).fillMaxWidth()){
+   if(loading&&messages.isEmpty()){
+    Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(10.dp)){
+     CircularProgressIndicator(color=cyan)
+     Text(s("جارٍ تحميل المحادثة...","Loading conversation..."),color=muted)
+    }
+   }else if(messages.isEmpty()){
+    Column(Modifier.align(Alignment.Center).padding(22.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(9.dp)){
+     Surface(color=Color(0xFF12334A),shape=RoundedCornerShape(22.dp)){
+      Text("MA",Modifier.padding(horizontal=22.dp,vertical=17.dp),color=cyan,fontWeight=FontWeight.Black,style=MaterialTheme.typography.headlineMedium)
+     }
+     Text(s("ابدأ مهمة جديدة","START A NEW TASK"),color=Color.White,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge)
+     Text(s("اكتب طلبك بوضوح، وسيظهر هنا كل من رسالتك ورد الإيجينت.","Send a clear request. Your message and the agent response will appear here."),color=muted,style=MaterialTheme.typography.bodySmall)
+    }
+   }else{
+    LazyColumn(Modifier.fillMaxSize(),state=listState,contentPadding=PaddingValues(vertical=8.dp),verticalArrangement=Arrangement.spacedBy(11.dp)){
+     items(messages,key={it.id}){m->ChatBubble(m)}
+     if(sending)item{
+      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Start){
+       Surface(color=panel2,shape=RoundedCornerShape(15.dp)){
+        Row(Modifier.padding(horizontal=14.dp,vertical=11.dp),verticalAlignment=Alignment.CenterVertically){
+         CircularProgressIndicator(Modifier.size(15.dp),strokeWidth=2.dp,color=cyan)
+         Spacer(Modifier.width(9.dp))
+         Text(s("الإيجينت بيجهز الرد...","Agent is preparing a reply..."),color=muted,style=MaterialTheme.typography.bodySmall)
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+  Surface(color=panel,shape=RoundedCornerShape(19.dp),modifier=Modifier.fillMaxWidth(),shadowElevation=6.dp){
+   Column(Modifier.padding(9.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+    OutlinedTextField(
+     value=draft,onValueChange={draft=it},
+     modifier=Modifier.fillMaxWidth(),
+     placeholder={Text(s("اكتب رسالتك إلى "+displayAgentName(agent.name)+"...","Message "+displayAgentName(agent.name)+"..."))},
+     maxLines=4,singleLine=false,
+     keyboardOptions=KeyboardOptions(imeAction=ImeAction.Send),
+     keyboardActions=KeyboardActions(onSend={send()}),
+     shape=RoundedCornerShape(14.dp)
+    )
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+     Text(s("MY AGENTS  •  SECURE SESSION","MY AGENTS  •  SECURE SESSION"),color=muted,style=MaterialTheme.typography.labelSmall)
+     Button({send()},enabled=!sending&&draft.isNotBlank(),shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=22.dp,vertical=10.dp)){
+      if(sending)CircularProgressIndicator(Modifier.size(17.dp),strokeWidth=2.dp,color=Color.White)
+      else Text(s("إرسال","SEND"),fontWeight=FontWeight.Bold)
+     }
+    }
    }
   }
  }
@@ -360,12 +419,21 @@ fun MyAgentsApp(){
 @Composable private fun ChatBubble(message:ChatMessage){
  val user=message.role=="user"
  Row(Modifier.fillMaxWidth(),horizontalArrangement=if(user)Arrangement.End else Arrangement.Start){
-  Surface(color=if(user)Color(0xFF164466) else panel2,shape=RoundedCornerShape(17.dp),modifier=Modifier.fillMaxWidth(if(user)0.88f else 0.96f),shadowElevation=2.dp){
-   Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-    Text(if(user)s("أنت","YOU") else s("الإيجينت","AGENT"),color=if(user)Color(0xFF8DE0FF) else cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+  Surface(
+   color=when{message.failed->Color(0xFF3A2028);user->Color(0xFF123B59);else->panel2},
+   shape=RoundedCornerShape(topStart=if(user)17.dp else 5.dp,topEnd=if(user)5.dp else 17.dp,bottomStart=17.dp,bottomEnd=17.dp),
+   modifier=Modifier.fillMaxWidth(if(user)0.88f else 0.96f),
+   shadowElevation=2.dp
+  ){
+   Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+     Text(if(user)s("أنت","YOU") else displayAgentName(message.content.takeIf{false}?:s("الإيجينت","AGENT")),color=if(user)Color(0xFF8DE0FF) else cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+     if(message.pending)Text(s("جارٍ الإرسال","SENDING"),color=cyan,style=MaterialTheme.typography.labelSmall)
+     if(message.failed)Text(s("لم يتم الإرسال","NOT SENT"),color=Color(0xFFFFB7B0),style=MaterialTheme.typography.labelSmall)
+    }
     Text(message.content,color=Color.White,style=MaterialTheme.typography.bodyMedium)
-    if(user&&message.failed)Text(s("لم يتم الإرسال — أعد المحاولة بعد حل الخطأ","Not delivered — retry after fixing the error"),color=Color(0xFFFFB4AB),style=MaterialTheme.typography.labelSmall)
-    if(!user&&message.provider!=null)Text(listOfNotNull(message.provider,message.model).joinToString(" • "),color=muted,style=MaterialTheme.typography.labelSmall)
+    if(message.failed)Text(s("صحّح المشكلة الظاهرة بالأعلى ثم اضغط إرسال لإعادة المحاولة.","Fix the error above, then press Send to retry."),color=Color(0xFFFFB7B0),style=MaterialTheme.typography.labelSmall)
+    if(!user&&message.provider!=null)Text(listOfNotNull(message.provider,message.model).joinToString("  •  "),color=muted,style=MaterialTheme.typography.labelSmall)
    }
   }
  }
