@@ -187,27 +187,33 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
             "Return your findings, assumptions, unresolved questions, and concrete deliverables. Do not claim external actions were performed."
           ].filter(Boolean).join("\n\n");
 
-          try {
-            const execution = await invokeAgent(request, env, step.agentId, agentPrompt);
-            if (!execution.response.ok || typeof execution.data.result !== "string") {
-              const message = typeof execution.data.message === "string" ? execution.data.message : "agent_execution_failed";
-              await env.DB!.prepare(
-                "UPDATE agent_task_steps SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND user_id = ?"
-              ).bind(message.slice(0, 500), new Date().toISOString(), stepId, user.id).run();
-              return { ok: false as const, agentId: step.agentId, message };
+          let lastMessage = "agent_execution_failed";
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            await env.DB!.prepare(
+              "UPDATE agent_task_steps SET attempt_count = ?, error = NULL, updated_at = ? WHERE id = ? AND user_id = ?"
+            ).bind(attempt, new Date().toISOString(), stepId, user.id).run();
+            try {
+              const execution = await invokeAgent(request, env, step.agentId, agentPrompt);
+              if (execution.response.ok && typeof execution.data.result === "string") {
+                const result = execution.data.result;
+                await env.DB!.prepare(
+                  "UPDATE agent_task_steps SET status = 'completed', result = ?, error = NULL, updated_at = ? WHERE id = ? AND user_id = ?"
+                ).bind(result, new Date().toISOString(), stepId, user.id).run();
+                return { ok: true as const, item: { agentId: agent.id, agentName: agent.name, objective: step.objective, result } };
+              }
+              lastMessage = typeof execution.data.message === "string" ? execution.data.message : "agent_execution_failed";
+              const retryable = [408, 425, 429, 500, 502, 503, 504].includes(execution.response.status);
+              if (!retryable || attempt === 2) break;
+            } catch (error) {
+              lastMessage = error instanceof Error ? error.message : "agent_execution_failed";
+              const retryable = /timeout|temporar|network|fetch failed|connection reset|overload|rate.?limit/i.test(lastMessage);
+              if (!retryable || attempt === 2) break;
             }
-            const result = execution.data.result;
-            await env.DB!.prepare(
-              "UPDATE agent_task_steps SET status = 'completed', result = ?, updated_at = ? WHERE id = ? AND user_id = ?"
-            ).bind(result, new Date().toISOString(), stepId, user.id).run();
-            return { ok: true as const, item: { agentId: agent.id, agentName: agent.name, objective: step.objective, result } };
-          } catch (error) {
-            const message = error instanceof Error ? error.message : "agent_execution_failed";
-            await env.DB!.prepare(
-              "UPDATE agent_task_steps SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND user_id = ?"
-            ).bind(message.slice(0, 500), new Date().toISOString(), stepId, user.id).run();
-            return { ok: false as const, agentId: step.agentId, message };
           }
+          await env.DB!.prepare(
+            "UPDATE agent_task_steps SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND user_id = ?"
+          ).bind(lastMessage.slice(0, 500), new Date().toISOString(), stepId, user.id).run();
+          return { ok: false as const, agentId: step.agentId, message: lastMessage };
         }));
         const failure = batchResults.find((item) => !item.ok);
         for (const item of batchResults) if (item.ok) stepResults.push(item.item);
@@ -291,14 +297,23 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
     ).bind(taskMatch[1], user.id).first<TaskRow>();
     if (!task) return json({ error: "Task not found" }, 404);
     const steps = await env.DB.prepare(
-      "SELECT sequence_no, parallel_group AS parallelGroup, agent_id, objective, status, result, error, created_at, updated_at FROM agent_task_steps WHERE task_id = ? AND user_id = ? ORDER BY sequence_no"
+      "SELECT sequence_no, parallel_group AS parallelGroup, agent_id, objective, status, result, error, attempt_count AS attemptCount, created_at, updated_at FROM agent_task_steps WHERE task_id = ? AND user_id = ? ORDER BY sequence_no"
     ).bind(task.id, user.id).all();
-    return json({ task, steps: steps.results || [] });
+    const stepRows = steps.results || [];
+    const progress = {
+      total: stepRows.length,
+      completed: stepRows.filter((step: any) => step.status === "completed").length,
+      running: stepRows.filter((step: any) => step.status === "running").length,
+      failed: stepRows.filter((step: any) => step.status === "failed").length,
+      pending: stepRows.filter((step: any) => step.status === "pending").length,
+      retryAttempts: stepRows.reduce((sum: number, step: any) => sum + Math.max(0, Number(step.attemptCount || 0) - 1), 0)
+    };
+    return json({ task, progress, steps: stepRows });
   }
 
   if (pathname === "/v1/tasks" && request.method === "GET") {
     const rows = await env.DB.prepare(
-      "SELECT id, title, status, created_at, updated_at FROM agent_tasks WHERE user_id = ? ORDER BY created_at DESC LIMIT 50"
+      "SELECT t.id, t.title, t.status, t.created_at, t.updated_at, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id) AS total_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'completed') AS completed_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'running') AS running_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'failed') AS failed_steps FROM agent_tasks t WHERE t.user_id = ? ORDER BY t.created_at DESC LIMIT 50"
     ).bind(user.id).all();
     return json({ tasks: rows.results || [] });
   }
