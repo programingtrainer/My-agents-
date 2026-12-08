@@ -123,7 +123,7 @@ fun MyAgentsApp(){
       AppScreen.ROUTER -> Router(token.orEmpty(),null){screen=AppScreen.DASHBOARD}
       AppScreen.GITHUB_REPO -> GitHubRepositoryScreen(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.TASKS -> TaskCommandScreen(token.orEmpty()){screen=AppScreen.DASHBOARD}
-      AppScreen.GROUPS -> AgentGroupDirectory(token.orEmpty()){selectedGroup=it;screen=AppScreen.GROUP_CHAT}
+      AppScreen.GROUPS -> AgentGroupDirectory(token.orEmpty(),{screen=AppScreen.DASHBOARD}){selectedGroup=it;screen=AppScreen.GROUP_CHAT}
       AppScreen.GROUP_CHAT -> selectedGroup?.let{AgentGroupChat(it,token.orEmpty()){screen=AppScreen.GROUPS}}?:run{screen=AppScreen.GROUPS}
       AppScreen.AGENTS -> AgentDirectory(agents,{screen=AppScreen.DASHBOARD}){selectedAgent=it;screen=AppScreen.CHAT}
       AppScreen.CHAT -> selectedAgent?.let{AgentChat(it,token.orEmpty()){screen=AppScreen.AGENTS}}?:run{screen=AppScreen.AGENTS}
@@ -304,7 +304,7 @@ fun MyAgentsApp(){
   TextButton(logout,Modifier.align(Alignment.End)){Text(s("تسجيل الخروج","SIGN OUT"),color=muted)}
  }
 }
-@Composable private fun AgentGroupDirectory(token:String,openGroup:(AgentGroup)->Unit){
+@Composable private fun AgentGroupDirectory(token:String,back:()->Unit,openGroup:(AgentGroup)->Unit){
  var groups by remember{mutableStateOf<List<AgentGroup>>(emptyList())}
  var loading by remember{mutableStateOf(true)}
  var error by remember{mutableStateOf<String?>(null)}
@@ -325,7 +325,7 @@ fun MyAgentsApp(){
   finally{loading=false}
  }
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
-  PageHeader(s("محادثات المجموعات","AGENT GROUP CHATS")){ }
+  PageHeader(s("محادثات المجموعات","AGENT GROUP CHATS"),back)
   Text(s("اختر فريقًا لبدء محادثة جماعية. سيد يوزع الطلب على المتخصصين، ويمكنك توجيه رسالة مباشرة بكتابة /اسم الوكيل ثم المهمة.","Choose a team. Sayed delegates to specialists; address one directly with /Agent Name followed by the task."),color=muted,style=MaterialTheme.typography.bodySmall)
   if(error!=null)Text(error!!,color=Color(0xFFFFB7B0),style=MaterialTheme.typography.bodySmall)
   if(loading)Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){CircularProgressIndicator(color=cyan)}
@@ -392,10 +392,12 @@ fun MyAgentsApp(){
     items(messages,key={it.id}){message->
      val user=message.role=="user"
      val speaker=if(user)s("أنت","YOU") else if(message.agentId=="chief_sayed")"Sayed" else group.agents.firstOrNull{it.first==message.agentId}?.second?:message.agentId?:s("الإيجينت","AGENT")
-     Surface(color=if(user)Color(0xFF123B59) else panel2,shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth(if(user)0.92f else 1f).align(if(user)Alignment.CenterEnd else Alignment.CenterStart)){
-      Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-       Text(speaker,color=if(user)Color(0xFF8DE0FF) else cyan,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelSmall)
-       Text(message.content,color=Color.White,style=MaterialTheme.typography.bodySmall)
+     Row(Modifier.fillMaxWidth(),horizontalArrangement=if(user)Arrangement.End else Arrangement.Start){
+      Surface(color=if(user)Color(0xFF123B59) else panel2,shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth(if(user)0.92f else 1f)){
+       Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+        Text(speaker,color=if(user)Color(0xFF8DE0FF) else cyan,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelSmall)
+        Text(message.content,color=Color.White,style=MaterialTheme.typography.bodySmall)
+       }
       }
      }
     }
