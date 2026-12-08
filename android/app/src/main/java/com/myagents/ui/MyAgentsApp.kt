@@ -468,7 +468,7 @@ fun MyAgentsApp(){
   ){
    Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-     Text(if(user)s("أنت","YOU") else displayAgentName(message.content.takeIf{false}?:s("الإيجينت","AGENT")),color=if(user)Color(0xFF8DE0FF) else cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+     Text(if(user)s("أنت","YOU") else s("الإيجينت","AGENT"),color=if(user)Color(0xFF8DE0FF) else cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
      if(message.pending)Text(s("جارٍ الإرسال","SENDING"),color=cyan,style=MaterialTheme.typography.labelSmall)
      if(message.failed)Text(s("لم يتم الإرسال","NOT SENT"),color=Color(0xFFFFB7B0),style=MaterialTheme.typography.labelSmall)
     }
