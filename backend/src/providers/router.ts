@@ -1,0 +1,40 @@
+import type { Env } from "../index";
+import { requireUser } from "../auth/routes";
+
+const allowed = new Set(["openai", "gemini", "groq"]);
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
+  status,
+  headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+});
+
+export async function handleRouter(request: Request, env: Env, pathname: string): Promise<Response | null> {
+  if (pathname !== "/v1/router") return null;
+  if (!env.DB) return json({ error: "Database is not configured" }, 503);
+  const user = await requireUser(request, env);
+  if (!user) return json({ error: "Authentication required" }, 401);
+
+  if (request.method === "GET") {
+    const rows = await env.DB.prepare(
+      "SELECT agent_id, provider FROM user_router_preferences WHERE user_id = ?"
+    ).bind(user.id).all<{ agent_id: string; provider: string }>();
+    const preferences: Record<string, string> = {};
+    for (const row of rows.results || []) preferences[row.agent_id] = row.provider;
+    return json({ defaultProvider: preferences["*"] || "openai", agents: preferences });
+  }
+
+  if (request.method === "POST") {
+    let body: Record<string, unknown>;
+    try { body = await request.json() as Record<string, unknown>; }
+    catch { return json({ error: "Invalid JSON body" }, 400); }
+    const provider = body.provider;
+    const agentId = typeof body.agentId === "string" ? body.agentId : "*";
+    if (typeof provider !== "string" || !allowed.has(provider)) return json({ error: "Choose ChatGPT, Gemini, or Groq" }, 400);
+    if (agentId !== "*" && !/^[a-z0-9_-]{2,80}$/.test(agentId)) return json({ error: "Invalid agent id" }, 400);
+    await env.DB.prepare(
+      "INSERT INTO user_router_preferences (user_id, agent_id, provider, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, agent_id) DO UPDATE SET provider = excluded.provider, updated_at = excluded.updated_at"
+    ).bind(user.id, agentId, provider, new Date().toISOString()).run();
+    return json({ ok: true, agentId, provider });
+  }
+
+  return json({ error: "Method not allowed" }, 405);
+}
