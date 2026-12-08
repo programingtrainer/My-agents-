@@ -179,7 +179,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
               return { agentId: agent.id, agentName: agent.name, objective: item.objective, result };
             } catch (error) {
               const message = error instanceof Error ? error.message : "agent_execution_failed";
-              if (ctx.attempt >= 2) {
+              if (ctx.attempt >= 2 || error instanceof NonRetryableError) {
                 await this.env.DB?.prepare(
                   "UPDATE agent_task_steps SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND user_id = ?"
                 ).bind(message.slice(0, 500), new Date().toISOString(), row.id, userId).run();
@@ -192,6 +192,9 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
       }
 
       const finalResult = await step.do<string>("synthesize-task", retryConfig, async () => {
+        const saved = await this.env.DB?.prepare("SELECT result FROM agent_tasks WHERE id = ? AND user_id = ?")
+          .bind(taskId, userId).first<{ result: string | null }>();
+        if (saved?.result) return saved.result;
         const synthesisPrompt = [
           "You are Sayed, chief coordinator of MY AGENTS.",
           "Synthesize specialist outputs into one accurate response to the original task.",
@@ -209,6 +212,8 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
           if (!transientStatuses.has(response.status)) throw new NonRetryableError(message);
           throw new Error(message);
         }
+        await this.env.DB?.prepare("UPDATE agent_tasks SET result = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+          .bind(data.result, new Date().toISOString(), taskId, userId).run();
         return data.result;
       });
 
