@@ -5,7 +5,7 @@ plugins {
 }
 
 val configuredApiUrl = providers.gradleProperty("API_BASE_URL")
- .orElse("https://YOUR-WORKER.workers.dev")
+ .orElse("https://my-agents.rivosurveys.workers.dev")
  .get()
 
 android {
