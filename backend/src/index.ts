@@ -7,6 +7,7 @@ import { handleUserProviderKeys } from "./providers/user-keys";
 import { handleRouter } from "./providers/router";
 import { handleAgentRun } from "./agents/run";
 import { handleAgentChat } from "./agents/chat";
+import { handleAgentTasks } from "./agents/tasks";
 import { handleGitHubRepositories } from "./github/repositories";
 
 export interface Env {
@@ -48,6 +49,9 @@ export default {
 
     const githubResponse = await handleGitHubRepositories(request, env, url.pathname);
     if (githubResponse) return githubResponse;
+
+    const taskResponse = await handleAgentTasks(request, env, url.pathname);
+    if (taskResponse) return taskResponse;
 
     const agentChatResponse = await handleAgentChat(request, env, url.pathname);
     if (agentChatResponse) return agentChatResponse;
