@@ -40,6 +40,7 @@ import com.myagents.BuildConfig
 import com.myagents.data.ApiClient
 import com.myagents.data.SessionStore
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 import org.json.JSONArray
 
@@ -530,13 +531,68 @@ fun MyAgentsApp(){
  var taskId by remember{mutableStateOf<String?>(null)}
  var correction by remember{mutableStateOf("")}
  var rated by remember{mutableStateOf(false)}
+ var taskHistory by remember{mutableStateOf<List<JSONObject>>(emptyList())}
+ var taskDetail by remember{mutableStateOf<JSONObject?>(null)}
+ var historyLoading by remember{mutableStateOf(false)}
+
+ suspend fun loadHistory(){
+  historyLoading=true
+  try{
+   val rows=ApiClient.request("GET","/v1/tasks",token=token).optJSONArray("tasks")
+   taskHistory=(0 until (rows?.length()?:0)).mapNotNull{rows?.optJSONObject(it)}
+  }finally{historyLoading=false}
+ }
+ suspend fun loadDetail(id:String){
+  val detail=ApiClient.request("GET","/v1/tasks/$id",token=token)
+  taskDetail=detail
+  val task=detail.optJSONObject("task")
+  val status=task?.optString("status")
+  if(status=="completed") result=task?.optString("result")?.takeIf{!it.isNullOrBlank()}
+ }
+ fun openTask(id:String){
+  scope.launch{
+   try{
+    loadDetail(id)
+    taskId=id
+    val task=taskDetail?.optJSONObject("task")
+    result=task?.optString("result")?.takeIf{!it.isNullOrBlank()&&it!="null"}
+    val steps=taskDetail?.optJSONArray("steps")
+    agentReports=(0 until (steps?.length()?:0)).mapNotNull{index->
+     val item=steps?.optJSONObject(index)?:return@mapNotNull null
+     val output=item.optString("result")
+     if(output.isBlank()||output=="null")null else item.optString("agent_id") to output
+    }
+    rated=false
+   }catch(e:Exception){note=e.message?:s("تعذر تحميل تفاصيل المهمة","Could not load task details")}
+  }
+ }
+ LaunchedEffect(token){try{loadHistory()}catch(e:Exception){note=e.message}}
  fun runTask(){
   if(prompt.isBlank()||busy)return
   scope.launch{
-   busy=true;note=null;result=null;agentReports=emptyList();taskId=null;rated=false
+   busy=true;note=null;result=null;agentReports=emptyList();taskId=null;taskDetail=null;rated=false
+   val previousIds=runCatching{loadHistory();taskHistory.map{it.optString("id")}.toSet()}.getOrDefault(emptySet())
+   val monitor=scope.launch{
+    repeat(100){
+     if(!busy)return@launch
+     try{
+      val rows=ApiClient.request("GET","/v1/tasks",token=token).optJSONArray("tasks")
+      val latest=(0 until (rows?.length()?:0)).mapNotNull{rows?.optJSONObject(it)}
+       .firstOrNull{it.optString("id").isNotBlank()&&it.optString("id") !in previousIds}
+      if(latest!=null){
+       val id=latest.optString("id")
+       taskId=id
+       loadDetail(id)
+       val status=taskDetail?.optJSONObject("task")?.optString("status")
+       if(status=="completed"||status=="failed")return@launch
+      }
+     }catch(_:Exception){}
+     delay(1500)
+    }
+   }
    try{
     val response=ApiClient.request("POST","/v1/tasks",JSONObject().put("prompt",prompt.trim()),token)
-    taskId=response.optString("taskId")
+    taskId=response.optString("taskId").takeIf{it.isNotBlank()&&it!="null"}
     result=response.optString("result").takeIf{it.isNotBlank()&&it!="null"}
     val reports=response.optJSONArray("steps")
     agentReports=(0 until (reports?.length()?:0)).mapNotNull{index->
@@ -545,9 +601,16 @@ fun MyAgentsApp(){
      val output=item.optString("result")
      if(output.isBlank())null else agent to output
     }
+    taskId?.let{runCatching{loadDetail(it)}}
     note=if(result!=null)s("اكتملت المهمة.","Task completed.") else s("تم استلام المهمة.","Task received.")
-   }catch(e:Exception){note=e.message?:s("فشل تنفيذ المهمة.","Task failed.")}
-   finally{busy=false}
+    loadHistory()
+   }catch(e:Exception){
+    note=e.message?:s("فشل تنفيذ المهمة.","Task failed.")
+    runCatching{loadHistory()}
+   }finally{
+    monitor.cancel()
+    busy=false
+   }
   }
  }
  fun rate(score:Int){
@@ -559,6 +622,11 @@ fun MyAgentsApp(){
    }catch(e:Exception){note=e.message}
   }
  }
+ val liveProgress=taskDetail?.optJSONObject("progress")
+ val total=liveProgress?.optInt("total",0)?:0
+ val completed=liveProgress?.optInt("completed",0)?:0
+ val running=liveProgress?.optInt("running",0)?:0
+ val failed=liveProgress?.optInt("failed",0)?:0
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
   PageHeader(s("مركز تنفيذ المهام","MULTI-AGENT TASK CENTER"),back)
   Text(s("سيد يخطط للمهمة ويختار الوكلاء المتخصصين ويمرر نتائجهم لبعض ثم يجمع الإجابة.","Sayed plans the task, selects specialists, shares their findings, and synthesizes the result."),color=muted,style=MaterialTheme.typography.bodySmall)
@@ -566,7 +634,34 @@ fun MyAgentsApp(){
   Button({runTask()},Modifier.fillMaxWidth(),enabled=!busy&&prompt.isNotBlank(),shape=RoundedCornerShape(13.dp)){
    if(busy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp,color=Color.White) else Text(s("ابدأ تنفيذ المهمة","RUN TASK"))
   }
+  if(busy){
+   Surface(color=Color(0xFF10243A),shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth()){
+    Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+     Text(s("مراقبة التنفيذ","LIVE TASK MONITOR"),color=cyan,fontWeight=FontWeight.Bold)
+     Text(if(taskId==null)s("جارٍ إنشاء المهمة والتخطيط...","Creating task and planning...") else s("المهمة: "+taskId!!.take(8),"Task: "+taskId!!.take(8)),color=Color.White)
+     Text(s("مكتمل: $completed / $total  •  قيد التنفيذ: $running  •  فشل: $failed","Completed: $completed / $total  •  Running: $running  •  Failed: $failed"),color=muted,style=MaterialTheme.typography.bodySmall)
+     if(total==0)LinearProgressIndicator(Modifier.fillMaxWidth()) else LinearProgressIndicator(progress=completed.toFloat()/total.toFloat(),modifier=Modifier.fillMaxWidth())
+    }
+   }
+  }
   if(note!=null)Text(note!!,color=if(result!=null)green else Color(0xFFFFC46B),style=MaterialTheme.typography.bodySmall)
+  if(taskDetail!=null){
+   val steps=taskDetail?.optJSONArray("steps")
+   if((steps?.length()?:0)>0){
+    Text(s("حالة الوكلاء","AGENT EXECUTION STATUS"),color=cyan,fontWeight=FontWeight.Bold)
+    (0 until (steps?.length()?:0)).forEach{index->
+     val step=steps?.optJSONObject(index)?:return@forEach
+     Surface(color=panel2,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()){
+      Column(Modifier.padding(11.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
+       Text(step.optString("agent_id"),color=Color.White,fontWeight=FontWeight.SemiBold)
+       Text(step.optString("status")+"  •  "+s("المحاولة ","Attempt ")+step.optInt("attemptCount",step.optInt("attempt_count",0)),color=if(step.optString("status")=="completed")green else muted,style=MaterialTheme.typography.bodySmall)
+       val error=step.optString("error")
+       if(error.isNotBlank()&&error!="null")Text(error,color=Color(0xFFFFB36B),style=MaterialTheme.typography.bodySmall)
+      }
+     }
+    }
+   }
+  }
   if(result!=null){
    Text(s("النتيجة النهائية","FINAL RESULT"),color=cyan,fontWeight=FontWeight.Bold)
    Surface(color=panel,shape=RoundedCornerShape(15.dp),modifier=Modifier.fillMaxWidth()){
@@ -587,6 +682,25 @@ fun MyAgentsApp(){
    OutlinedTextField(correction,{correction=it},Modifier.fillMaxWidth(),label={Text(s("ملاحظاتك","Your feedback"))},minLines=2,maxLines=4)
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
     (1..5).forEach{score->OutlinedButton({rate(score)},Modifier.weight(1f),enabled=!rated){Text(score.toString(),color=cyan)}}
+   }
+  }
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+   Text(s("سجل المهام","TASK HISTORY"),color=cyan,fontWeight=FontWeight.Bold)
+   TextButton({scope.launch{runCatching{loadHistory()}.onFailure{note=it.message}}},enabled=!historyLoading){Text(if(historyLoading)s("تحديث...","REFRESHING...") else s("تحديث","REFRESH"),color=cyan)}
+  }
+  if(taskHistory.isEmpty()){
+   Text(s("لا توجد مهام سابقة حتى الآن.","No previous tasks yet."),color=muted,style=MaterialTheme.typography.bodySmall)
+  }else{
+   taskHistory.take(20).forEach{item->
+    val id=item.optString("id")
+    val status=item.optString("status")
+    Card(Modifier.fillMaxWidth().clickable{openTask(id)},colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(13.dp)){
+     Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+      Text(item.optString("title"),color=Color.White,fontWeight=FontWeight.SemiBold,maxLines=2)
+      Text(status+"  •  "+item.optInt("completed_steps",0)+"/"+item.optInt("total_steps",0)+" "+s("خطوة مكتملة","steps completed"),color=if(status=="completed")green else if(status=="failed")Color(0xFFFFB36B) else cyan,style=MaterialTheme.typography.bodySmall)
+      Text(s("اضغط لعرض التفاصيل","Tap to inspect details"),color=muted,style=MaterialTheme.typography.labelSmall)
+     }
+    }
    }
   }
  }
