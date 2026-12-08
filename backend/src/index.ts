@@ -7,6 +7,7 @@ import { handleUserProviderKeys } from "./providers/user-keys";
 import { handleRouter } from "./providers/router";
 import { handleAgentRun } from "./agents/run";
 import { handleAgentChat } from "./agents/chat";
+import { handleGitHubRepositories } from "./github/repositories";
 
 export interface Env {
   APP_ENV: string;
@@ -44,6 +45,9 @@ export default {
       const authResponse = await handleAuth(request, env, url.pathname);
       if (authResponse) return authResponse;
     }
+
+    const githubResponse = await handleGitHubRepositories(request, env, url.pathname);
+    if (githubResponse) return githubResponse;
 
     const agentChatResponse = await handleAgentChat(request, env, url.pathname);
     if (agentChatResponse) return agentChatResponse;
