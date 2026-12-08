@@ -223,21 +223,44 @@ fun MyAgentsApp(){
  }
 }
 @Composable private fun Router(token:String,agent:Agent?,back:()->Unit){
- val scope=rememberCoroutineScope();var chosen by remember{mutableStateOf("openai")};var busy by remember{mutableStateOf(false)};var note by remember{mutableStateOf<String?>(null)}
- LaunchedEffect(token,agent?.id){try{val r=ApiClient.request("GET","/v1/router",token=token);val all=r.optJSONObject("agents");chosen=if(agent==null)r.optString("defaultProvider","openai") else all?.optString(agent.id)?.takeIf{it in listOf("openai","gemini","groq")}?:r.optString("defaultProvider","openai")}catch(e:Exception){note=e.message}}
+ val scope=rememberCoroutineScope()
+ var chosen by remember{mutableStateOf("openai")}
+ var configured by remember{mutableStateOf<Set<String>>(emptySet())}
+ var busy by remember{mutableStateOf(false)}
+ var note by remember{mutableStateOf<String?>(null)}
+ LaunchedEffect(token,agent?.id){
+  try{
+   val r=ApiClient.request("GET","/v1/router",token=token)
+   val all=r.optJSONObject("agents")
+   val list=r.optJSONArray("configuredProviders")
+   configured=(0 until (list?.length()?:0)).mapNotNull{list?.optString(it)}.toSet()
+   chosen=if(agent==null)r.optString("defaultProvider","openai") else all?.optString(agent.id)?.takeIf{it in listOf("openai","gemini","groq")}?:r.optString("defaultProvider","openai")
+   if(chosen !in configured) note=s("لا يوجد مزود ذكاء اصطناعي متصل بعد. أضف مفتاح API أولاً.","No AI provider is connected yet. Add an API key first.")
+  }catch(e:Exception){note=e.message}
+ }
  Column(Modifier.fillMaxSize()){
   PageHeader(if(agent==null)s("الراوتر والاتصال","AI ROUTER") else s("اختيار عقل الإيجينت","SELECT AGENT BRAIN"),back)
   Text(if(agent==null)s("اختر العقل الافتراضي الذي سيشغّل الإيجينتات.","Choose the default AI brain for your agents.") else s("اختر العقل المسؤول عن "+agent.name,"Choose the AI brain for "+agent.name),color=muted)
   Spacer(Modifier.height(12.dp))
   brains.forEach{(id,label)->
-   Card(Modifier.fillMaxWidth().padding(bottom=9.dp).clickable{chosen=id},colors=CardDefaults.cardColors(containerColor=if(chosen==id)Color(0xFF15334A) else panel),shape=RoundedCornerShape(14.dp)){
-    Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Column{Text(label,color=Color.White,style=MaterialTheme.typography.titleLarge);Text(when(id){"openai"->"OpenAI";"gemini"->"Google AI";else->"Groq"},color=muted)};Text(if(chosen==id)s("محدد","SELECTED") else s("اختيار","SELECT"),color=cyan)}
+   val isReady=id in configured
+   Card(Modifier.fillMaxWidth().padding(bottom=9.dp).clickable(enabled=isReady){chosen=id},colors=CardDefaults.cardColors(containerColor=if(chosen==id)Color(0xFF15334A) else panel),shape=RoundedCornerShape(16.dp),elevation=CardDefaults.cardElevation(defaultElevation=3.dp)){
+    Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+     Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
+      Text(label,color=Color.White,style=MaterialTheme.typography.titleLarge)
+      Text(when(id){"openai"->"OpenAI";"gemini"->"Google AI";else->"Groq"},color=muted)
+      Text(if(isReady)s("مفتاح محفوظ وجاهز","API key saved · Ready") else s("يحتاج مفتاح API","API key required"),color=if(isReady)green else muted,style=MaterialTheme.typography.labelSmall)
+     }
+     Text(if(chosen==id)s("محدد","SELECTED") else if(isReady)s("اختيار","SELECT") else s("غير متصل","OFFLINE"),color=if(isReady)cyan else muted)
+    }
    }
   }
-  if(note!=null)Text(note!!,color=Color(0xFFFF8A80))
+  if(note!=null)Text(note!!,color=if(configured.isEmpty())Color(0xFFFFC46B) else Color(0xFFFF8A80))
   Spacer(Modifier.weight(1f))
-  Button({scope.launch{busy=true;try{ApiClient.request("POST","/v1/router",JSONObject().put("provider",chosen).put("agentId",agent?.id?:"*"),token);note=s("تم حفظ العقل المحدد","Selected brain saved")}catch(e:Exception){note=e.message};busy=false}},Modifier.fillMaxWidth().height(50.dp),enabled=!busy,shape=RoundedCornerShape(13.dp)){Text(if(busy)s("جارٍ الحفظ...","SAVING...") else s("حفظ الاختيار","SAVE SELECTION"))}
-  Text(s("أضف مفتاح المزود من مركز API أولاً.","Add the provider key in API Center first."),color=muted,style=MaterialTheme.typography.bodySmall)
+  Button({scope.launch{busy=true;try{ApiClient.request("POST","/v1/router",JSONObject().put("provider",chosen).put("agentId",agent?.id?: "*"),token);note=s("تم حفظ العقل المحدد","Selected brain saved")}catch(e:Exception){note=e.message};busy=false}},Modifier.fillMaxWidth().height(52.dp),enabled=!busy&&chosen in configured,shape=RoundedCornerShape(14.dp)){
+   Text(if(busy)s("جارٍ الحفظ...","SAVING...") else s("حفظ الاختيار","SAVE SELECTION"))
+  }
+  Text(s("المزودات غير المتصلة مش هتظهر كاختيار متاح. أضف المفتاح من مركز API.","Unconnected providers cannot be selected. Add a key in API Center."),color=muted,style=MaterialTheme.typography.bodySmall)
  }
 }
 @Composable private fun AgentDirectory(agents:List<Agent>,back:()->Unit,open:(Agent)->Unit){
