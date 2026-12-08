@@ -19,7 +19,14 @@ export async function handleRouter(request: Request, env: Env, pathname: string)
     ).bind(user.id).all<{ agent_id: string; provider: string }>();
     const preferences: Record<string, string> = {};
     for (const row of rows.results || []) preferences[row.agent_id] = row.provider;
-    return json({ defaultProvider: preferences["*"] || "openai", agents: preferences });
+    const configuredRows = await env.DB.prepare(
+      "SELECT provider FROM user_integrations WHERE user_id = ? AND provider IN ('openai', 'gemini', 'groq')"
+    ).bind(user.id).all<{ provider: string }>();
+    return json({
+      defaultProvider: preferences["*"] || "openai",
+      agents: preferences,
+      configuredProviders: (configuredRows.results || []).map((row) => row.provider)
+    });
   }
 
   if (request.method === "POST") {
@@ -30,6 +37,12 @@ export async function handleRouter(request: Request, env: Env, pathname: string)
     const agentId = typeof body.agentId === "string" ? body.agentId : "*";
     if (typeof provider !== "string" || !allowed.has(provider)) return json({ error: "Choose ChatGPT, Gemini, or Groq" }, 400);
     if (agentId !== "*" && !/^[a-z0-9_-]{2,80}$/.test(agentId)) return json({ error: "Invalid agent id" }, 400);
+    const credential = await env.DB.prepare(
+      "SELECT 1 AS configured FROM user_integrations WHERE user_id = ? AND provider = ?"
+    ).bind(user.id, provider).first<{ configured: number }>();
+    if (!credential) {
+      return json({ error: "provider_key_missing", message: "Add this provider's API key in API Center before selecting it." }, 409);
+    }
     await env.DB.prepare(
       "INSERT INTO user_router_preferences (user_id, agent_id, provider, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, agent_id) DO UPDATE SET provider = excluded.provider, updated_at = excluded.updated_at"
     ).bind(user.id, agentId, provider, new Date().toISOString()).run();
