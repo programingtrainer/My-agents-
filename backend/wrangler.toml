@@ -29,4 +29,6 @@ GOOGLE_CLIENT_ID = "1092336954349-susbg707ra8jqnefce0g8qnkfag46ush.apps.googleus
 name = "my-agents-task-workflow"
 binding = "TASK_WORKFLOW"
 class_name = "TaskWorkflow"
-\n[triggers]\ncrons = ["*/5 * * * *", "0 * * * *"]\n
+
+[triggers]
+crons = ["*/5 * * * *", "0 * * * *"]
