@@ -24,3 +24,8 @@ GOOGLE_REDIRECT_URI = "https://my-agents.rivosurveys.workers.dev/v1/auth/google/
 [previews.vars]
 APP_ENV = "preview"
 GOOGLE_CLIENT_ID = "1092336954349-susbg707ra8jqnefce0g8qnkfag46ush.apps.googleusercontent.com"
+
+[[workflows]]
+name = "my-agents-task-workflow"
+binding = "TASK_WORKFLOW"
+class_name = "TaskWorkflow"
