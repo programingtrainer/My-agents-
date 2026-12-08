@@ -1,7 +1,8 @@
 import type { Env } from "../index";
 
 const encoder = new TextEncoder();
-const PASSWORD_ITERATIONS = 310_000;
+// Cloudflare Workers Web Crypto supports at most 100,000 PBKDF2 iterations.
+const PASSWORD_ITERATIONS = 100_000;
 const SESSION_SECONDS = 60 * 60 * 24 * 30;
 const LOGIN_WINDOW_SECONDS = 15 * 60;
 const MAX_LOGIN_FAILURES = 8;
@@ -42,6 +43,9 @@ async function sha256Hex(value: string): Promise<string> {
 }
 
 async function hashPassword(password: string, salt: Uint8Array, iterations: number): Promise<Uint8Array> {
+  if (!Number.isInteger(iterations) || iterations < 1 || iterations > PASSWORD_ITERATIONS) {
+    throw new Error("Unsupported password hash iteration count");
+  }
   const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits(
     { name: "PBKDF2", hash: "SHA-256", salt, iterations },
@@ -167,7 +171,12 @@ export async function handleAuth(request: Request, env: Env, pathname: string): 
       await recordLoginFailure(env, throttleKey);
       return json({ error: "Invalid email or password" }, 401);
     }
-    const actual = await hashPassword(credentials.password, fromBase64Url(user.password_salt), user.password_iterations);
+    let actual: Uint8Array;
+    try {
+      actual = await hashPassword(credentials.password, fromBase64Url(user.password_salt), user.password_iterations);
+    } catch {
+      return json({ error: "This account needs a password reset before it can be used" }, 401);
+    }
     const expected = fromBase64Url(user.password_hash);
     let difference = actual.length ^ expected.length;
     for (let i = 0; i < Math.min(actual.length, expected.length); i++) difference |= actual[i] ^ expected[i];
