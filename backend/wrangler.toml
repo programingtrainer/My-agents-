@@ -8,6 +8,12 @@ enabled = true
 [observability.traces]
 enabled = true
 
+[[d1_databases]]
+binding = "DB"
+database_name = "my-agents-db"
+database_id = "5646c28f-da78-438e-bd78-fc99184dfe64"
+migrations_dir = "migrations"
+
 [vars]
 APP_ENV = "production"
 GOOGLE_CLIENT_ID = "1092336954349-susbg707ra8jqnefce0g8qnkfag46ush.apps.googleusercontent.com"
