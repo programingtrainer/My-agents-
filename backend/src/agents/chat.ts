@@ -34,14 +34,26 @@ export async function handleAgentChat(request: Request, env: Env, pathname: stri
   }
 
   const history = await env.DB.prepare(
-    "SELECT role, content FROM agent_chat_messages WHERE user_id = ? AND agent_id = ? ORDER BY created_at DESC LIMIT 16"
+    "SELECT role, content FROM agent_chat_messages WHERE user_id = ? AND agent_id = ? ORDER BY created_at DESC LIMIT 12"
   ).bind(user.id, agent.id).all<{ role: string; content: string }>();
-  const transcript = (history.results || []).reverse()
-    .map((row) => (row.role === "assistant" ? "Agent" : "User") + ": " + row.content.slice(0, 3000))
-    .join("\n");
+
+  // Keep the combined prompt below the run endpoint's 12k character limit.
+  const promptText = body.prompt.trim();
+  let historyBudget = Math.max(0, 10800 - promptText.length);
+  const recentFirst: string[] = [];
+  for (const row of history.results || []) {
+    if (historyBudget <= 0) break;
+    const prefix = row.role === "assistant" ? "Agent: " : "User: ";
+    const content = row.content.slice(-Math.min(1400, Math.max(0, historyBudget - prefix.length)));
+    if (!content) continue;
+    const line = prefix + content;
+    recentFirst.push(line);
+    historyBudget -= line.length + 1;
+  }
+  const transcript = recentFirst.reverse().join("\n");
   const fullPrompt = transcript
-    ? "Conversation history (oldest first):\n" + transcript + "\n\nNew user message:\n" + body.prompt.trim()
-    : body.prompt.trim();
+    ? "Conversation history (oldest first):\n" + transcript + "\n\nNew user message:\n" + promptText
+    : promptText;
 
   const runUrl = new URL(request.url);
   runUrl.pathname = "/v1/agents/" + agent.id + "/run";
