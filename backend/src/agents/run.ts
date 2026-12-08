@@ -362,7 +362,7 @@ export async function handleAgentRun(request: Request, env: Env, pathname: strin
     ).bind(auditUser.id).all();
     return json({ runs: rows.results || [] });
   }
-  const match = /^\\/v1\\/agents\\/([a-z0-9_-]+)\\/run$/.exec(pathname);
+  const match = /^\/v1\/agents\/([a-z0-9_-]+)\/run$/.exec(pathname);
   if (!match) return null;
   if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
   const user = await requireUser(request, env);
