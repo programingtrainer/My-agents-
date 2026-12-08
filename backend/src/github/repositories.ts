@@ -102,6 +102,8 @@ export async function handleGitHubRepositories(request: Request, env: Env, pathn
   const user = await requireUser(request, env);
   if (!user) return json({ error: "Authentication required" }, 401);
 
+  const contentLength = Number(request.headers.get("content-length") || "0");
+  if (contentLength > 600_000) return json({ error: "Request is too large" }, 413);
   let body: Record<string, unknown>;
   try { body = await request.json() as Record<string, unknown>; }
   catch { return json({ error: "Invalid JSON body" }, 400); }
