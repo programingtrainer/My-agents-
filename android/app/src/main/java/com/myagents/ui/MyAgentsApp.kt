@@ -304,6 +304,114 @@ fun MyAgentsApp(){
   TextButton(logout,Modifier.align(Alignment.End)){Text(s("تسجيل الخروج","SIGN OUT"),color=muted)}
  }
 }
+@Composable private fun AgentGroupDirectory(token:String,openGroup:(AgentGroup)->Unit){
+ var groups by remember{mutableStateOf<List<AgentGroup>>(emptyList())}
+ var loading by remember{mutableStateOf(true)}
+ var error by remember{mutableStateOf<String?>(null)}
+ LaunchedEffect(token){
+  try{
+   val response=ApiClient.request("GET","/v1/groups",token=token)
+   val array=response.optJSONArray("groups")
+   groups=(0 until (array?.length()?:0)).mapNotNull{index->
+    val item=array?.optJSONObject(index)?:return@mapNotNull null
+    val members=item.optJSONArray("agents")
+    val agents=(0 until (members?.length()?:0)).mapNotNull{memberIndex->
+     val member=members?.optJSONObject(memberIndex)?:return@mapNotNull null
+     member.optString("id") to member.optString("name")
+    }
+    AgentGroup(item.optString("id"),item.optInt("agentCount"),agents)
+   }
+  }catch(e:Exception){error=e.message?:s("تعذر تحميل المجموعات","Could not load groups")}
+  finally{loading=false}
+ }
+ Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  PageHeader(s("محادثات المجموعات","AGENT GROUP CHATS")){ }
+  Text(s("اختر فريقًا لبدء محادثة جماعية. سيد يوزع الطلب على المتخصصين، ويمكنك توجيه رسالة مباشرة بكتابة /اسم الوكيل ثم المهمة.","Choose a team. Sayed delegates to specialists; address one directly with /Agent Name followed by the task."),color=muted,style=MaterialTheme.typography.bodySmall)
+  if(error!=null)Text(error!!,color=Color(0xFFFFB7B0),style=MaterialTheme.typography.bodySmall)
+  if(loading)Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){CircularProgressIndicator(color=cyan)}
+  else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
+   items(groups,key={it.id}){group->
+    Card(Modifier.fillMaxWidth().clickable{openGroup(group)},colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(15.dp)){
+     Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+      Surface(color=Color(0xFF12334A),shape=RoundedCornerShape(12.dp)){Text(group.agentCount.toString(),Modifier.padding(horizontal=13.dp,vertical=11.dp),color=cyan,fontWeight=FontWeight.Bold)}
+      Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+       Text(groupName(group.id),color=Color.White,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleMedium)
+       Text(group.agents.take(3).joinToString(" • "){it.second}+(if(group.agentCount>3)"  +" +(group.agentCount-3) else ""),color=muted,style=MaterialTheme.typography.bodySmall,maxLines=2)
+      }
+      Text("›",color=cyan,style=MaterialTheme.typography.headlineSmall)
+     }
+    }
+   }
+  }
+ }
+}
+
+@Composable private fun AgentGroupChat(group:AgentGroup,token:String,back:()->Unit){
+ val scope=rememberCoroutineScope()
+ var messages by remember(group.id){mutableStateOf<List<GroupMessage>>(emptyList())}
+ var draft by remember(group.id){mutableStateOf("")}
+ var loading by remember{mutableStateOf(true)}
+ var sending by remember{mutableStateOf(false)}
+ var error by remember{mutableStateOf<String?>(null)}
+ val listState=rememberLazyListState()
+ suspend fun load(){
+  try{
+   val response=ApiClient.request("GET","/v1/groups/"+group.id+"/chat",token=token)
+   val array=response.optJSONArray("messages")
+   messages=(0 until (array?.length()?:0)).mapNotNull{index->
+    val item=array?.optJSONObject(index)?:return@mapNotNull null
+    GroupMessage(item.optString("id"),item.optString("role"),item.optString("agentId").takeIf{it.isNotBlank()&&it!="null"},item.optString("content"))
+   }
+   error=null
+  }catch(e:Exception){error=e.message?:s("تعذر تحميل المحادثة","Could not load conversation")}
+  finally{loading=false}
+ }
+ LaunchedEffect(group.id,token){load()}
+ LaunchedEffect(messages.size,sending){if(messages.isNotEmpty())listState.animateScrollToItem(messages.lastIndex)}
+ fun send(){
+  val prompt=draft.trim()
+  if(prompt.isBlank()||sending)return
+  scope.launch{
+   sending=true;error=null
+   try{
+    ApiClient.request("POST","/v1/groups/"+group.id+"/chat",JSONObject().put("prompt",prompt),token)
+    draft=""
+    load()
+   }catch(e:Exception){error=e.message?:s("تعذر إرسال الرسالة","Could not send message")}
+   finally{sending=false}
+  }
+ }
+ Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(9.dp)){
+  PageHeader(groupName(group.id),back)
+  Text(s("الفريق ينسق الرد بين أعضائه. للتوجيه المباشر استخدم: /اسم الوكيل المهمة","The team coordinates replies. Direct command: /Agent Name task"),color=muted,style=MaterialTheme.typography.labelSmall)
+  if(error!=null)Text(error!!,color=Color(0xFFFFB7B0),style=MaterialTheme.typography.bodySmall)
+  Box(Modifier.weight(1f).fillMaxWidth()){
+   if(loading&&messages.isEmpty())CircularProgressIndicator(Modifier.align(Alignment.Center),color=cyan)
+   else if(messages.isEmpty())Text(s("ابدأ المحادثة مع الفريق","Start the team conversation"),Modifier.align(Alignment.Center),color=muted)
+   else LazyColumn(Modifier.fillMaxSize(),state=listState,verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(vertical=5.dp)){
+    items(messages,key={it.id}){message->
+     val user=message.role=="user"
+     val speaker=if(user)s("أنت","YOU") else if(message.agentId=="chief_sayed")"Sayed" else group.agents.firstOrNull{it.first==message.agentId}?.second?:message.agentId?:s("الإيجينت","AGENT")
+     Surface(color=if(user)Color(0xFF123B59) else panel2,shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth(if(user)0.92f else 1f).align(if(user)Alignment.CenterEnd else Alignment.CenterStart)){
+      Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+       Text(speaker,color=if(user)Color(0xFF8DE0FF) else cyan,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelSmall)
+       Text(message.content,color=Color.White,style=MaterialTheme.typography.bodySmall)
+      }
+     }
+    }
+   }
+  }
+  Surface(color=panel,shape=RoundedCornerShape(15.dp),modifier=Modifier.fillMaxWidth()){
+   Column(Modifier.padding(9.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+    OutlinedTextField(draft,{draft=it},Modifier.fillMaxWidth(),placeholder={Text(s("اكتب رسالة للفريق...","Message the team..."))},minLines=2,maxLines=5,shape=RoundedCornerShape(12.dp))
+    Button({send()},Modifier.fillMaxWidth(),enabled=!sending&&draft.isNotBlank(),shape=RoundedCornerShape(12.dp)){
+     if(sending)CircularProgressIndicator(Modifier.size(17.dp),strokeWidth=2.dp,color=Color.White) else Text(s("إرسال للفريق","SEND TO TEAM"))
+    }
+   }
+  }
+ }
+}
+
 @Composable private fun TaskCommandScreen(token:String,back:()->Unit){
  val scope=rememberCoroutineScope()
  var prompt by remember{mutableStateOf("")}
