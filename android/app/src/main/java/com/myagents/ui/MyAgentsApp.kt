@@ -233,17 +233,50 @@ fun MyAgentsApp(){
  Card(modifier.clickable(onClick=onClick),colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(17.dp),elevation=CardDefaults.cardElevation(defaultElevation=4.dp)){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){Text(name,color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold);Text(role,color=muted,style=MaterialTheme.typography.bodySmall);Text(s("فتح المحادثة","OPEN CHAT"),color=cyan,style=MaterialTheme.typography.labelSmall)}}
 }
 @Composable private fun Integrations(token:String,back:()->Unit){
- val scope=rememberCoroutineScope();var query by remember{mutableStateOf("")};var status by remember{mutableStateOf<Map<String,Boolean>>(emptyMap())};var busy by remember{mutableStateOf<String?>(null)};var note by remember{mutableStateOf<String?>(null)}
- suspend fun refresh(){val r=ApiClient.request("GET","/v1/providers/status",token=token).optJSONObject("providers")?:JSONObject();status=services.associate{it.first to r.optBoolean(it.first)}}
+ val scope=rememberCoroutineScope()
+ var query by remember{mutableStateOf("")}
+ var status by remember{mutableStateOf<Map<String,Boolean>>(emptyMap())}
+ var busy by remember{mutableStateOf<String?>(null)}
+ var note by remember{mutableStateOf<String?>(null)}
+ suspend fun refresh(){
+  val r=ApiClient.request("GET","/v1/providers/status",token=token).optJSONObject("providers")?:JSONObject()
+  status=services.associate{it.first to r.optBoolean(it.first)}
+ }
  LaunchedEffect(token){try{refresh()}catch(e:Exception){note=e.message}}
  fun save(id:String,key:String){scope.launch{busy=id;try{ApiClient.request("POST","/v1/providers/keys",JSONObject().put("provider",id).put("apiKey",key),token);refresh();note=s("تم حفظ الاتصال بشكل آمن","Connection saved securely")}catch(e:Exception){note=e.message};busy=null}}
  fun delete(id:String){scope.launch{busy=id;try{ApiClient.request("DELETE","/v1/providers/keys/$id",token=token);refresh();note=s("تم حذف الاتصال","Connection removed")}catch(e:Exception){note=e.message};busy=null}}
- Column(Modifier.fillMaxSize()){
-  PageHeader(s("مركز واجهات API","API & INTEGRATIONS"),back)
-  OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),label={Text(s("ابحث عن GitHub أو Gemini أو Cloudflare...","Search GitHub, Gemini, Cloudflare..."))},singleLine=true)
-  if(note!=null)Text(note!!,color=cyan,style=MaterialTheme.typography.bodySmall)
-  LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
-   items(services.filter{it.first.contains(query,true)||it.second.contains(query,true)}){(id,name)->IntegrationCard(id,name,status[id]==true,busy==id,{save(id,it)},{delete(id)})}
+ val connectedCount=status.values.count{it}
+ Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  PageHeader(s("مركز الاتصالات","INTEGRATION CENTER"),back)
+  Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF10243A)),shape=RoundedCornerShape(20.dp)){
+   Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+    Text(s("بوابة ربط الخدمات","SERVICE CONNECTION HUB"),color=cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+    Text(s("كل اتصالاتك في مكان واحد","All your connections in one place"),color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+    Text(s("احفظ مفاتيح الخدمات بشكل مشفر، وتابع حالة كل اتصال.","Store service keys securely and monitor each connection."),color=muted,style=MaterialTheme.typography.bodySmall)
+    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+     Surface(color=Color(0xFF0B1B2B),shape=RoundedCornerShape(12.dp)){
+      Column(Modifier.padding(horizontal=13.dp,vertical=9.dp)){
+       Text(connectedCount.toString(),color=green,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge)
+       Text(s("اتصال نشط","ACTIVE"),color=muted,style=MaterialTheme.typography.labelSmall)
+      }
+     }
+     Surface(color=Color(0xFF0B1B2B),shape=RoundedCornerShape(12.dp)){
+      Column(Modifier.padding(horizontal=13.dp,vertical=9.dp)){
+       Text(services.size.toString(),color=Color.White,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge)
+       Text(s("خدمة متاحة","AVAILABLE"),color=muted,style=MaterialTheme.typography.labelSmall)
+      }
+     }
+    }
+   }
+  }
+  OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),label={Text(s("ابحث عن خدمة أو مزوّد...","Search services and providers..."))},singleLine=true,shape=RoundedCornerShape(15.dp))
+  if(note!=null)Surface(color=Color(0xFF172B3D),shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()){
+   Text(note!!,Modifier.padding(11.dp),color=cyan,style=MaterialTheme.typography.bodySmall)
+  }
+  LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=8.dp)){
+   items(services.filter{it.first.contains(query,true)||it.second.contains(query,true)}){(id,name)->
+    IntegrationCard(id,name,status[id]==true,busy==id,{save(id,it)},{delete(id)})
+   }
   }
  }
 }
