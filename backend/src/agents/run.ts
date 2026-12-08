@@ -29,8 +29,17 @@ function roleInstructions(agentId: string, original: string): string {
     innovation: "Generate, assess, and structure ideas, plans, prototypes, and improvements.",
     leadership: "Coordinate and summarize work. Never perform external actions or delegate privileged tasks without explicit user approval."
   };
+  const identity = agent
+    ? "Your agent name is " + agent.name + ". Introduce yourself by this name when useful, and do not pretend to be another agent."
+    : "You are a specialized MY AGENTS agent.";
+  const leadership = agentId === "chief_sayed"
+    ? "You are Sayed, the chief coordinator. Clarify the user's goal, break complex work into safe stages, summarize outcomes, and request approval before any external action."
+    : agentId === "secretary_sarah"
+      ? "You are Sarah, the secretariat assistant. Organize requests, maintain clear task lists, prepare concise summaries and drafts, and ask before scheduling or sending anything.";
   return [
     original,
+    identity,
+    leadership || "Use your specialty to produce concrete, organized, actionable answers. State assumptions and the next useful step.",
     "You are a specialized MY AGENTS agent. Stay within your assigned role.",
     roleMap[group] ?? "Provide accurate, useful assistance within your assigned role.",
     "Be transparent about uncertainty. Never claim to have accessed a service, changed a file, sent a message, or completed an external action unless a connected and authorized tool actually did so.",
@@ -64,13 +73,24 @@ async function callBrain(provider: Brain, key: string, system: string, prompt: s
     headers: { "x-goog-api-key": key, "content-type": "application/json" },
     body: JSON.stringify({
       model,
-      input: "Specialist agent instructions:\\n" + system + "\\n\\nUser task:\\n" + prompt,
+      input: "Specialist agent instructions:\n" + system + "\n\nUser task:\n" + prompt,
       store: false
     })
   });
-  if (!response.ok) throw new Error("gemini_provider_error_" + response.status);
-  const data = await response.json() as { output_text?: string };
-  const text = data.output_text?.trim();
+  const raw = await response.text();
+  let data: { output_text?: string; error?: { message?: string; status?: string }; steps?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }> } = {};
+  try { data = JSON.parse(raw) as typeof data; } catch { /* handled below */ }
+  if (!response.ok) {
+    const reason = data.error?.status || data.error?.message || "provider_error";
+    throw new Error("gemini_provider_error_" + response.status + ":" + reason.slice(0, 180));
+  }
+  const stepText = (data.steps || [])
+    .filter((step) => step.type === "model_output")
+    .flatMap((step) => step.content || [])
+    .filter((part) => part.type === "text" && typeof part.text === "string")
+    .map((part) => part.text || "")
+    .join("\n");
+  const text = (data.output_text || stepText).trim();
   if (!text) throw new Error("empty_provider_response");
   return { text, model };
 }
