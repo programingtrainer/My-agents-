@@ -266,6 +266,7 @@ fun MyAgentsApp(){
    ActionTile(s("راوتر الذكاء","AI ROUTER"),s("اختيار المزوّد","Choose provider"),Modifier.weight(1f),router)
   }
   ActionTile(s("مستودعات GitHub","GITHUB REPOSITORIES"),s("إنشاء مستودع ورفع ملفات المشروع","Create a repository for project files"),Modifier.fillMaxWidth(),github)
+  ActionTile(s("مركز المهام الذكي","MULTI-AGENT TASK CENTER"),s("سيد يخطط ويوزع المهمة ويتابع نتائج الوكلاء","Sayed plans, delegates and combines agent results"),Modifier.fillMaxWidth(),tasks)
   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
    Text(s("فريق القيادة","LEADERSHIP TEAM"),color=Color.White,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
    TextButton(directory){Text(s("كل الوكلاء ←","ALL AGENTS →"),color=cyan,style=MaterialTheme.typography.labelMedium)}
