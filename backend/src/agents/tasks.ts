@@ -12,6 +12,11 @@ type TaskRow = {
   id: string; title: string; prompt: string; status: string; plan_json: string | null;
   result: string | null; review_json: string | null; created_at: string; updated_at: string;
 };
+type TaskStepProgressRow = {
+  sequence_no: number; parallelGroup: number; agent_id: string; objective: string;
+  status: string; result: string | null; error: string | null; attemptCount: number;
+  created_at: string; updated_at: string;
+};
 
 async function invokeAgent(request: Request, env: Env, agentId: string, prompt: string): Promise<{ response: Response; data: Record<string, unknown> }> {
   const url = new URL(request.url);
@@ -204,10 +209,12 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
               lastMessage = typeof execution.data.message === "string" ? execution.data.message : "agent_execution_failed";
               const retryable = [408, 425, 429, 500, 502, 503, 504].includes(execution.response.status);
               if (!retryable || attempt === 2) break;
+              await new Promise<void>((resolve) => setTimeout(resolve, 300 * attempt));
             } catch (error) {
               lastMessage = error instanceof Error ? error.message : "agent_execution_failed";
               const retryable = /timeout|temporar|network|fetch failed|connection reset|overload|rate.?limit/i.test(lastMessage);
               if (!retryable || attempt === 2) break;
+              await new Promise<void>((resolve) => setTimeout(resolve, 300 * attempt));
             }
           }
           await env.DB!.prepare(
@@ -298,15 +305,15 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
     if (!task) return json({ error: "Task not found" }, 404);
     const steps = await env.DB.prepare(
       "SELECT sequence_no, parallel_group AS parallelGroup, agent_id, objective, status, result, error, attempt_count AS attemptCount, created_at, updated_at FROM agent_task_steps WHERE task_id = ? AND user_id = ? ORDER BY sequence_no"
-    ).bind(task.id, user.id).all();
+    ).bind(task.id, user.id).all<TaskStepProgressRow>();
     const stepRows = steps.results || [];
     const progress = {
       total: stepRows.length,
-      completed: stepRows.filter((step: any) => step.status === "completed").length,
-      running: stepRows.filter((step: any) => step.status === "running").length,
-      failed: stepRows.filter((step: any) => step.status === "failed").length,
-      pending: stepRows.filter((step: any) => step.status === "pending").length,
-      retryAttempts: stepRows.reduce((sum: number, step: any) => sum + Math.max(0, Number(step.attemptCount || 0) - 1), 0)
+      completed: stepRows.filter((step) => step.status === "completed").length,
+      running: stepRows.filter((step) => step.status === "running").length,
+      failed: stepRows.filter((step) => step.status === "failed").length,
+      pending: stepRows.filter((step) => step.status === "pending").length,
+      retryAttempts: stepRows.reduce((sum, step) => sum + Math.max(0, step.attemptCount - 1), 0)
     };
     return json({ task, progress, steps: stepRows });
   }
