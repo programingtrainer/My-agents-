@@ -3,20 +3,30 @@ package com.myagents.ui
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.myagents.BuildConfig
@@ -25,23 +35,29 @@ import com.myagents.data.SessionStore
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-private enum class AppScreen { LOGIN, PASSCODE_LOGIN, DASHBOARD, INTEGRATIONS, ROUTER, AGENTS, AGENT_DETAIL }
+private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, INTEGRATIONS, ROUTER, AGENTS, CHAT }
 private data class Agent(val id:String,val name:String,val group:String,val center:String,val approval:Boolean)
-private val bg=Color(0xFF070B14)
-private val panel=Color(0xFF111C2B)
-private val cyan=Color(0xFF35C8FF)
-private val muted=Color(0xFF9BAFC4)
+private data class ChatMessage(val id:String,val role:String,val content:String,val provider:String?=null,val model:String?=null)
+private val bg=Color(0xFF080D18)
+private val panel=Color(0xFF111C2D)
+private val panel2=Color(0xFF17263A)
+private val cyan=Color(0xFF42D5FF)
+private val muted=Color(0xFF9DB0C7)
+private val green=Color(0xFF62DDB0)
 private val brains=listOf("openai" to "ChatGPT","gemini" to "Gemini","groq" to "Groq")
 private val services=listOf(
  "openai" to "OpenAI / ChatGPT","gemini" to "Google Gemini","groq" to "Groq",
  "github" to "GitHub","cloudflare" to "Cloudflare","huggingface" to "Hugging Face",
- "telegram" to "Telegram Bot","discord" to "Discord","slack" to "Slack","notion" to "Notion",
- "supabase" to "Supabase","firebase" to "Firebase","tavily" to "Tavily Search","resend" to "Resend Email"
+ "telegram" to "Telegram","discord" to "Discord","slack" to "Slack","notion" to "Notion",
+ "supabase" to "Supabase","firebase" to "Firebase","tavily" to "Tavily Search","resend" to "Resend"
 )
+
+@Composable private fun s(ar:String,en:String):String =
+ if(LocalConfiguration.current.locales[0].language.startsWith("ar")) ar else en
 
 @Composable
 fun MyAgentsApp(){
- val context= LocalContext.current
+ val context=LocalContext.current
  val scope= rememberCoroutineScope()
  var token by remember { mutableStateOf(SessionStore.read(context)) }
  var screen by remember { mutableStateOf(if(token==null) AppScreen.LOGIN else AppScreen.DASHBOARD) }
@@ -62,30 +78,40 @@ fun MyAgentsApp(){
   }catch(_:Exception){ SessionStore.clear(context);token=null;screen=AppScreen.LOGIN }
  }
  fun authenticate(path:String,body:JSONObject){
-  scope.launch{ busy=true;message=null
+  scope.launch{busy=true;message=null
    try{val r=ApiClient.request("POST",path,body);val t=r.getString("token");SessionStore.save(context,t);token=t;screen=AppScreen.DASHBOARD}
-   catch(e:Exception){message=e.message?: "Sign in failed"} finally{busy=false}
+   catch(e:Exception){message=e.message?:s("فشل تسجيل الدخول","Sign in failed")}finally{busy=false}
   }
  }
- Column(Modifier.fillMaxSize().background(bg).padding(18.dp)){
-  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-   Column { Text("MY AGENTS",color=cyan,fontSize=13.sp,letterSpacing=3.sp);Text("CYBER COMMAND",color=Color.White,style=MaterialTheme.typography.headlineMedium) }
-   if(token!=null) Text("● ONLINE",color=Color(0xFF65E6B3),fontSize=11.sp)
-  }
-  Spacer(Modifier.height(14.dp))
-  AnimatedContent(targetState=screen,label="screen") { current ->
-   when(current){
-    AppScreen.LOGIN -> AuthPanel(busy,message,{e,p->authenticate("/v1/auth/login",JSONObject().put("email",e).put("password",p))},{
-      try{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(BuildConfig.API_BASE_URL.trimEnd('/')+"/")))}catch(_:Exception){message="Could not open website"}
-    },{screen=AppScreen.PASSCODE_LOGIN})
-    AppScreen.PASSCODE_LOGIN -> PasscodePanel(busy,message,{authenticate("/v1/boss-passcode/login",JSONObject().put("passcode",it))},{screen=AppScreen.LOGIN})
-    AppScreen.DASHBOARD -> Dashboard(agents.size,{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.ROUTER},{screen=AppScreen.AGENTS},{
-      scope.launch{try{token?.let{ApiClient.request("POST","/v1/auth/logout",token=it)}}catch(_:Exception){};SessionStore.clear(context);token=null;screen=AppScreen.LOGIN}
-    })
-    AppScreen.INTEGRATIONS -> Integrations(token.orEmpty()){screen=AppScreen.DASHBOARD}
-    AppScreen.ROUTER -> Router(token.orEmpty(),null){screen=AppScreen.DASHBOARD}
-    AppScreen.AGENTS -> AgentDirectory(agents,{screen=AppScreen.DASHBOARD}){selectedAgent=it;screen=AppScreen.AGENT_DETAIL}
-    AppScreen.AGENT_DETAIL -> selectedAgent?.let{AgentProfile(it,token.orEmpty()){screen=AppScreen.AGENTS}} ?: run{screen=AppScreen.AGENTS}
+ CompositionLocalProvider(LocalLayoutDirection provides if(LocalConfiguration.current.locales[0].language.startsWith("ar")) LayoutDirection.Rtl else LayoutDirection.Ltr){
+  MaterialTheme(colorScheme=darkColorScheme(primary=cyan,secondary=Color(0xFF8D76FF),background=bg,surface=panel,onPrimary=bg,onBackground=Color.White,onSurface=Color.White)){
+   Column(Modifier.fillMaxSize().background(bg).padding(horizontal=18.dp, vertical=14.dp)){
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+     Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
+      Text("MY AGENTS",color=cyan,fontSize=13.sp,letterSpacing=3.sp,fontWeight=FontWeight.Bold)
+      Text(s("مركز القيادة الذكي","AI COMMAND CENTER"),color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+     }
+     if(token!=null) Surface(color=Color(0xFF12352F),shape=RoundedCornerShape(50)){Text(s("متصل","ONLINE"),Modifier.padding(horizontal=12.dp,vertical=7.dp),color=green,fontSize=11.sp,fontWeight=FontWeight.SemiBold)}
+    }
+    Spacer(Modifier.height(14.dp))
+    AnimatedContent(targetState=screen,transitionSpec={
+     (fadeIn(tween(260))+slideInHorizontally(tween(260)){it/14}) togetherWith
+      (fadeOut(tween(180))+slideOutHorizontally(tween(180)){-it/14})
+    },label="main-navigation"){current->
+     when(current){
+      AppScreen.LOGIN -> AuthPanel(busy,message,{e,p->authenticate("/v1/auth/login",JSONObject().put("email",e).put("password",p))},{
+       try{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(BuildConfig.API_BASE_URL.trimEnd('/')+"/")))}catch(_:Exception){message=s("تعذر فتح الموقع","Could not open website")}
+      },{screen=AppScreen.PASSCODE})
+      AppScreen.PASSCODE -> PasscodePanel(busy,message,{authenticate("/v1/boss-passcode/login",JSONObject().put("passcode",it))},{screen=AppScreen.LOGIN})
+      AppScreen.DASHBOARD -> Dashboard(agents,{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.ROUTER},{screen=AppScreen.AGENTS},{selectedAgent=it;screen=AppScreen.CHAT},{
+       scope.launch{try{token?.let{ApiClient.request("POST","/v1/auth/logout",token=it)}}catch(_:Exception){};SessionStore.clear(context);token=null;screen=AppScreen.LOGIN}
+      })
+      AppScreen.INTEGRATIONS -> Integrations(token.orEmpty()){screen=AppScreen.DASHBOARD}
+      AppScreen.ROUTER -> Router(token.orEmpty(),null){screen=AppScreen.DASHBOARD}
+      AppScreen.AGENTS -> AgentDirectory(agents,{screen=AppScreen.DASHBOARD}){selectedAgent=it;screen=AppScreen.CHAT}
+      AppScreen.CHAT -> selectedAgent?.let{AgentChat(it,token.orEmpty()){screen=AppScreen.AGENTS}}?:run{screen=AppScreen.AGENTS}
+     }
+    }
    }
   }
  }
@@ -93,59 +119,83 @@ fun MyAgentsApp(){
 
 @Composable private fun AuthPanel(busy:Boolean,msg:String?,submit:(String,String)->Unit,website:()->Unit,passcode:()->Unit){
  var email by remember{mutableStateOf("")};var password by remember{mutableStateOf("")}
- Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
-  Card(colors=CardDefaults.cardColors(containerColor=panel)){Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-   Text("Sign in",color=Color.White,style=MaterialTheme.typography.headlineSmall)
-   Text("Open your personal MY AGENTS workspace.",color=muted)
-   OutlinedTextField(email,{email=it},Modifier.fillMaxWidth(),label={Text("Email")},singleLine=true)
-   OutlinedTextField(password,{password=it},Modifier.fillMaxWidth(),label={Text("Password")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
-   if(msg!=null)Text(msg,color=Color(0xFFFF8A80))
-   Button({submit(email.trim(),password)},Modifier.fillMaxWidth(),enabled=!busy&&email.isNotBlank()&&password.length>=12){if(busy)CircularProgressIndicator(Modifier.size(18.dp)) else Text("SIGN IN")}
-   TextButton(website,Modifier.fillMaxWidth()){Text("Create account on website")}
-   TextButton(passcode,Modifier.fillMaxWidth()){Text("Sign in with Boss Passcode")}
-  }}
+ Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(13.dp)){
+  Spacer(Modifier.height(20.dp))
+  Text(s("أهلاً بك في MY AGENTS","Welcome to MY AGENTS"),color=Color.White,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+  Text(s("سجّل الدخول لفتح شبكة الوكلاء الذكية الخاصة بك.","Sign in to access your personal agent network."),color=muted)
+  OutlinedTextField(email,{email=it},Modifier.fillMaxWidth(),label={Text(s("البريد الإلكتروني","Email"))},singleLine=true)
+  OutlinedTextField(password,{password=it},Modifier.fillMaxWidth(),label={Text(s("كلمة المرور","Password"))},visualTransformation=PasswordVisualTransformation(),singleLine=true)
+  if(msg!=null)Text(msg,color=Color(0xFFFF8A80))
+  Button({submit(email.trim(),password)},Modifier.fillMaxWidth().height(52.dp),enabled=!busy&&email.isNotBlank()&&password.length>=12,shape=RoundedCornerShape(14.dp)){
+   if(busy)CircularProgressIndicator(Modifier.size(19.dp),strokeWidth=2.dp) else Text(s("تسجيل الدخول","SIGN IN"),fontWeight=FontWeight.Bold)
+  }
+  OutlinedButton(website,Modifier.fillMaxWidth().height(50.dp),shape=RoundedCornerShape(14.dp)){Text(s("إنشاء حساب من الموقع","CREATE ACCOUNT ON WEBSITE"))}
+  TextButton(passcode,Modifier.fillMaxWidth()){Text(s("الدخول بكود المدير","SIGN IN WITH BOSS PASSCODE"))}
  }
 }
 @Composable private fun PasscodePanel(busy:Boolean,msg:String?,submit:(String)->Unit,back:()->Unit){
  var code by remember{mutableStateOf("")}
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
-  PageHeader("BOSS PASSCODE",back)
-  OutlinedTextField(code,{code=it.uppercase()},Modifier.fillMaxWidth(),label={Text("Boss Passcode")},visualTransformation=PasswordVisualTransformation())
+  PageHeader(s("كود المدير","BOSS PASSCODE"),back)
+  OutlinedTextField(code,{code=it.uppercase()},Modifier.fillMaxWidth(),label={Text(s("كود المدير","Boss Passcode"))},visualTransformation=PasswordVisualTransformation())
   if(msg!=null)Text(msg,color=Color(0xFFFF8A80))
-  Button({submit(code)},Modifier.fillMaxWidth(),enabled=!busy&&code.isNotBlank()){Text("ENTER MY AGENTS")}
+  Button({submit(code)},Modifier.fillMaxWidth().height(50.dp),enabled=!busy&&code.isNotBlank()){Text(s("دخول","CONTINUE"))}
  }
 }
-@Composable private fun Dashboard(count:Int,integrations:()->Unit,router:()->Unit,agents:()->Unit,logout:()->Unit){
+@Composable private fun Dashboard(agents:List<Agent>,integrations:()->Unit,router:()->Unit,directory:()->Unit,openAgent:(Agent)->Unit,logout:()->Unit){
+ val sayed=agents.find{it.id=="chief_sayed"}
+ val sarah=agents.find{it.id=="secretary_sarah"}
  Column(Modifier.fillMaxSize()){
-  Text("YOUR AI COMMAND NETWORK",color=muted)
-  Spacer(Modifier.height(12.dp))
-  Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-   Button(integrations,Modifier.weight(1f)){Text("🔌 API CENTER",fontSize=12.sp)}
-   Button(router,Modifier.weight(1f)){Text("📡 ROUTER / WIFI",fontSize=12.sp)}
+  Text(s("مساحة العمل","YOUR WORKSPACE"),color=muted,style=MaterialTheme.typography.labelLarge)
+  Spacer(Modifier.height(10.dp))
+  Row(horizontalArrangement=Arrangement.spacedBy(9.dp)){
+   ActionTile(s("مركز المفاتيح","API CENTER"),s("إدارة الاتصالات","Manage connections"),Modifier.weight(1f),integrations)
+   ActionTile(s("الراوتر","AI ROUTER"),s("اختيار العقل","Choose AI brain"),Modifier.weight(1f),router)
   }
-  Button(agents,Modifier.fillMaxWidth()){Text("🤖 OPEN AGENTS  •  $count")}
-  OutlinedButton(logout,Modifier.fillMaxWidth()){Text("Sign out")}
-  Spacer(Modifier.height(12.dp))
-  Text("COMMAND CENTERS",color=cyan)
-  Spacer(Modifier.height(8.dp))
-  val centers=listOf("Group Center" to "70 specialist agents","Chief Agent" to "Sayed • Central coordination","Secretariat" to "Sarah • Tasks and organization","Special Operations" to "Authorized security and defense","Innovation Center" to "Research and creative problem solving")
-  LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)){items(centers){(name,desc)->
-   Card(Modifier.fillMaxWidth().clickable(onClick=agents).animateContentSize(),colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(14.dp)){
-    Column(Modifier.padding(16.dp)){Text(name,color=Color.White,style=MaterialTheme.typography.titleMedium);Text(desc,color=muted)}
+  Spacer(Modifier.height(10.dp))
+  Card(colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(18.dp)){
+   Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+    Text(s("شبكة الوكلاء","AGENT NETWORK"),color=cyan,style=MaterialTheme.typography.labelLarge)
+    Text(agents.size.toString(),color=Color.White,style=MaterialTheme.typography.displaySmall,fontWeight=FontWeight.Bold)
+    Text(s("وكيل متاح في شبكتك","agents in your network"),color=muted)
+    Button(directory,Modifier.fillMaxWidth().height(48.dp),shape=RoundedCornerShape(13.dp)){Text(s("عرض كل الإيجينتات","OPEN ALL AGENTS"))}
    }
-  }}
+  }
+  Spacer(Modifier.height(13.dp))
+  Text(s("فريق القيادة","LEADERSHIP TEAM"),color=cyan,style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.Bold)
+  Spacer(Modifier.height(8.dp))
+  Row(horizontalArrangement=Arrangement.spacedBy(9.dp)){
+   LeaderCard(s("سيد","SAYED"),s("الوكيل الرئيسي","Chief Agent"),Modifier.weight(1f)){if(sayed!=null)openAgent(sayed)}
+   LeaderCard(s("سارة","SARAH"),s("الأمانة والتنظيم","Secretariat"),Modifier.weight(1f)){if(sarah!=null)openAgent(sarah)}
+  }
+  Spacer(Modifier.height(13.dp))
+  Text(s("مراكز القيادة","COMMAND CENTERS"),color=cyan,style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.Bold)
+  Spacer(Modifier.height(8.dp))
+  LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
+   items(listOf(
+    s("مركز المجموعات","GROUP CENTER") to s("تصفح الوكلاء حسب تخصصاتهم","Browse agents by specialty"),
+    s("العمليات الخاصة","SPECIAL OPERATIONS") to s("الدفاع والاختبارات المصرح بها","Defense and authorized testing"),
+    s("مركز الابتكار","INNOVATION CENTER") to s("البحث والأفكار والتخطيط","Research, ideas and planning")
+   )){(title,desc)->Card(Modifier.fillMaxWidth().clickable(onClick=directory),colors=CardDefaults.cardColors(containerColor=panel2),shape=RoundedCornerShape(14.dp)){Column(Modifier.padding(14.dp)){Text(title,color=Color.White,fontWeight=FontWeight.SemiBold);Text(desc,color=muted,style=MaterialTheme.typography.bodySmall)}}}
+  }
+  TextButton(logout,Modifier.align(Alignment.End)){Text(s("تسجيل الخروج","SIGN OUT"),color=muted)}
  }
+}
+@Composable private fun ActionTile(title:String,subtitle:String,modifier:Modifier,onClick:()->Unit){
+ Card(modifier.clickable(onClick=onClick),colors=CardDefaults.cardColors(containerColor=panel2),shape=RoundedCornerShape(15.dp)){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){Text(title,color=cyan,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelLarge);Text(subtitle,color=muted,style=MaterialTheme.typography.bodySmall)}}
+}
+@Composable private fun LeaderCard(name:String,role:String,modifier:Modifier,onClick:()->Unit){
+ Card(modifier.clickable(onClick=onClick),colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(15.dp)){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){Text(name,color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold);Text(role,color=muted,style=MaterialTheme.typography.bodySmall);Text(s("فتح المحادثة","OPEN CHAT"),color=cyan,style=MaterialTheme.typography.labelSmall)}}
 }
 @Composable private fun Integrations(token:String,back:()->Unit){
  val scope=rememberCoroutineScope();var query by remember{mutableStateOf("")};var status by remember{mutableStateOf<Map<String,Boolean>>(emptyMap())};var busy by remember{mutableStateOf<String?>(null)};var note by remember{mutableStateOf<String?>(null)}
  suspend fun refresh(){val r=ApiClient.request("GET","/v1/providers/status",token=token).optJSONObject("providers")?:JSONObject();status=services.associate{it.first to r.optBoolean(it.first)}}
  LaunchedEffect(token){try{refresh()}catch(e:Exception){note=e.message}}
- fun save(id:String,key:String){scope.launch{busy=id;try{ApiClient.request("POST","/v1/providers/keys",JSONObject().put("provider",id).put("apiKey",key),token);refresh();note="$id saved securely"}catch(e:Exception){note=e.message};busy=null}}
- fun delete(id:String){scope.launch{busy=id;try{ApiClient.request("DELETE","/v1/providers/keys/$id",token=token);refresh();note="$id removed"}catch(e:Exception){note=e.message};busy=null}}
+ fun save(id:String,key:String){scope.launch{busy=id;try{ApiClient.request("POST","/v1/providers/keys",JSONObject().put("provider",id).put("apiKey",key),token);refresh();note=s("تم حفظ الاتصال بشكل آمن","Connection saved securely")}catch(e:Exception){note=e.message};busy=null}}
+ fun delete(id:String){scope.launch{busy=id;try{ApiClient.request("DELETE","/v1/providers/keys/$id",token=token);refresh();note=s("تم حذف الاتصال","Connection removed")}catch(e:Exception){note=e.message};busy=null}}
  Column(Modifier.fillMaxSize()){
-  PageHeader("API & INTEGRATIONS",back)
-  Text("Search and connect the services your agents can use.",color=muted,style=MaterialTheme.typography.bodySmall)
-  OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),label={Text("⌕ Search GitHub, Gemini, Cloudflare...")},singleLine=true)
+  PageHeader(s("مركز واجهات API","API & INTEGRATIONS"),back)
+  OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),label={Text(s("ابحث عن GitHub أو Gemini أو Cloudflare...","Search GitHub, Gemini, Cloudflare..."))},singleLine=true)
   if(note!=null)Text(note!!,color=cyan,style=MaterialTheme.typography.bodySmall)
   LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
    items(services.filter{it.first.contains(query,true)||it.second.contains(query,true)}){(id,name)->IntegrationCard(id,name,status[id]==true,busy==id,{save(id,it)},{delete(id)})}
@@ -154,17 +204,17 @@ fun MyAgentsApp(){
 }
 @Composable private fun IntegrationCard(id:String,name:String,connected:Boolean,busy:Boolean,save:(String)->Unit,delete:()->Unit){
  var expanded by remember(id){mutableStateOf(false)};var secret by remember(id){mutableStateOf("")}
- Card(Modifier.fillMaxWidth().animateContentSize(),colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(14.dp)){
+ Card(Modifier.fillMaxWidth().animateContentSize().clickable{expanded=!expanded},colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(14.dp)){
   Column(Modifier.padding(13.dp)){
-   Row(Modifier.fillMaxWidth().clickable{expanded=!expanded},horizontalArrangement=Arrangement.SpaceBetween){
-    Column{Text(name,color=Color.White,style=MaterialTheme.typography.titleMedium);Text(if(connected)"● Connected" else "○ Not connected",color=if(connected)Color(0xFF65E6B3) else muted,style=MaterialTheme.typography.bodySmall)}
+   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+    Column{Text(name,color=Color.White,style=MaterialTheme.typography.titleMedium);Text(if(connected)s("متصل","Connected") else s("غير متصل","Not connected"),color=if(connected)green else muted,style=MaterialTheme.typography.bodySmall)}
     Text(if(expanded)"−" else "+",color=cyan,fontSize=22.sp)
    }
    AnimatedVisibility(expanded){
     Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
-     OutlinedTextField(secret,{secret=it},Modifier.fillMaxWidth(),label={Text(if(connected)"New token to replace" else "API key / Access token")},visualTransformation=PasswordVisualTransformation(),singleLine=true)
-     Button({save(secret);secret=""},Modifier.fillMaxWidth(),enabled=!busy&&secret.trim().length>=8){Text(if(connected)"UPDATE CREDENTIAL" else "SAVE CREDENTIAL")}
-     if(connected)TextButton(delete,Modifier.fillMaxWidth(),enabled=!busy){Text("Remove connection")}
+     OutlinedTextField(secret,{secret=it},Modifier.fillMaxWidth(),label={Text(if(connected)s("مفتاح جديد للاستبدال","New key to replace") else s("مفتاح API أو رمز وصول","API key / Access token"))},visualTransformation=PasswordVisualTransformation(),singleLine=true)
+     Button({save(secret);secret=""},Modifier.fillMaxWidth(),enabled=!busy&&secret.trim().length>=8){Text(if(connected)s("تحديث المفتاح","UPDATE KEY") else s("حفظ المفتاح","SAVE KEY"))}
+     if(connected)TextButton(delete,Modifier.fillMaxWidth(),enabled=!busy){Text(s("إزالة الاتصال","REMOVE CONNECTION"))}
     }
    }
   }
@@ -174,100 +224,123 @@ fun MyAgentsApp(){
  val scope=rememberCoroutineScope();var chosen by remember{mutableStateOf("openai")};var busy by remember{mutableStateOf(false)};var note by remember{mutableStateOf<String?>(null)}
  LaunchedEffect(token,agent?.id){try{val r=ApiClient.request("GET","/v1/router",token=token);val all=r.optJSONObject("agents");chosen=if(agent==null)r.optString("defaultProvider","openai") else all?.optString(agent.id)?.takeIf{it in listOf("openai","gemini","groq")}?:r.optString("defaultProvider","openai")}catch(e:Exception){note=e.message}}
  Column(Modifier.fillMaxSize()){
-  PageHeader(if(agent==null)"ROUTER / WIFI" else "SELECT AGENT BRAIN",back)
-  Text(if(agent==null)"Select the default AI brain for your agent network." else "Choose the brain for "+agent.name,color=muted)
+  PageHeader(if(agent==null)s("الراوتر والاتصال","AI ROUTER") else s("اختيار عقل الإيجينت","SELECT AGENT BRAIN"),back)
+  Text(if(agent==null)s("اختر العقل الافتراضي الذي سيشغّل الإيجينتات.","Choose the default AI brain for your agents.") else s("اختر العقل المسؤول عن "+agent.name,"Choose the AI brain for "+agent.name),color=muted)
   Spacer(Modifier.height(12.dp))
   brains.forEach{(id,label)->
    Card(Modifier.fillMaxWidth().padding(bottom=9.dp).clickable{chosen=id},colors=CardDefaults.cardColors(containerColor=if(chosen==id)Color(0xFF15334A) else panel),shape=RoundedCornerShape(14.dp)){
-    Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.SpaceBetween){Column{Text(label,color=Color.White,style=MaterialTheme.typography.titleLarge);Text(when(id){"openai"->"OpenAI models";"gemini"->"Google AI models";else->"Groq-hosted models"},color=muted)};Text(if(chosen==id)"✓ SELECTED" else "SELECT",color=cyan)}
+    Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Column{Text(label,color=Color.White,style=MaterialTheme.typography.titleLarge);Text(when(id){"openai"->"OpenAI";"gemini"->"Google AI";else->"Groq"},color=muted)};Text(if(chosen==id)s("محدد","SELECTED") else s("اختيار","SELECT"),color=cyan)}
    }
   }
   if(note!=null)Text(note!!,color=Color(0xFFFF8A80))
   Spacer(Modifier.weight(1f))
-  Button({scope.launch{busy=true;try{ApiClient.request("POST","/v1/router",JSONObject().put("provider",chosen).put("agentId",agent?.id?:"*"),token);note="Saved. Selected brain: "+chosen}catch(e:Exception){note=e.message};busy=false}},Modifier.fillMaxWidth(),enabled=!busy){Text(if(busy)"SAVING..." else "SAVE ROUTER")}
-  Text("Set up the matching API key in API Center first.",color=muted,style=MaterialTheme.typography.bodySmall)
+  Button({scope.launch{busy=true;try{ApiClient.request("POST","/v1/router",JSONObject().put("provider",chosen).put("agentId",agent?.id?:"*"),token);note=s("تم حفظ العقل المحدد","Selected brain saved")}catch(e:Exception){note=e.message};busy=false}},Modifier.fillMaxWidth().height(50.dp),enabled=!busy,shape=RoundedCornerShape(13.dp)){Text(if(busy)s("جارٍ الحفظ...","SAVING...") else s("حفظ الاختيار","SAVE SELECTION"))}
+  Text(s("أضف مفتاح المزود من مركز API أولاً.","Add the provider key in API Center first."),color=muted,style=MaterialTheme.typography.bodySmall)
  }
 }
 @Composable private fun AgentDirectory(agents:List<Agent>,back:()->Unit,open:(Agent)->Unit){
  var q by remember{mutableStateOf("")}
  Column(Modifier.fillMaxSize()){
-  PageHeader("AGENT DIRECTORY",back)
-  OutlinedTextField(q,{q=it},Modifier.fillMaxWidth(),label={Text("Search agents...")},singleLine=true)
+  PageHeader(s("دليل الإيجينتات","AGENT DIRECTORY"),back)
+  OutlinedTextField(q,{q=it},Modifier.fillMaxWidth(),label={Text(s("ابحث عن إيجينت أو تخصص...","Search agents or specialties..."))},singleLine=true)
   LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
    items(agents.filter{it.name.contains(q,true)||it.group.contains(q,true)||it.id.contains(q,true)},key={it.id}){a->
     Card(Modifier.fillMaxWidth().clickable{open(a)},colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(12.dp)){
-     Row(Modifier.fillMaxWidth().padding(14.dp),horizontalArrangement=Arrangement.SpaceBetween){Column(Modifier.weight(1f)){Text(a.name,color=Color.White);Text(a.group.replace('_',' ').uppercase(),color=muted,style=MaterialTheme.typography.bodySmall)};Text("OPEN ›",color=cyan)}
+     Row(Modifier.fillMaxWidth().padding(14.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(displayAgentName(a.name),color=Color.White,fontWeight=FontWeight.SemiBold);Text(groupName(a.group),color=muted,style=MaterialTheme.typography.bodySmall)};Text(s("فتح","OPEN"),color=cyan)}
     }
    }
   }
  }
 }
-@Composable private fun AgentProfile(agent:Agent,token:String,back:()->Unit){
+@Composable private fun displayAgentName(name:String)=when(name){"Sayed"->s("سيد","Sayed");"Sarah"->s("سارة","Sarah");else->name}
+@Composable private fun groupName(group:String)=when(group){
+ "leadership"->s("القيادة","Leadership");"protection"->s("الحماية","Protection");"construction"->s("الإنشاء","Construction");"engineering"->s("الهندسة","Engineering");"information"->s("المعلومات","Information");"social"->s("التواصل","Social");"security_testing"->s("اختبار الأمان","Security testing");"development"->s("التطوير","Development");"inspection"->s("الفحص والتحليل","Inspection");"modification"->s("التعديل","Modification");"monitoring"->s("المراقبة","Monitoring");"security_research"->s("أبحاث الأمن","Security research");"defense"->s("الدفاع","Defense");"lab_simulation"->s("المحاكاة المعملية","Lab simulation");"innovation"->s("الابتكار","Innovation");else->group.replace('_',' ')
+}
+
+@Composable private fun AgentChat(agent:Agent,token:String,back:()->Unit){
  val scope=rememberCoroutineScope()
- var task by remember{mutableStateOf("")}
- var result by remember{mutableStateOf<String?>(null)}
- var model by remember{mutableStateOf<String?>(null)}
+ var messages by remember(agent.id){mutableStateOf<List<ChatMessage>>(emptyList())}
+ var draft by remember{mutableStateOf("")}
+ var loading by remember{mutableStateOf(false)}
+ var sending by remember{mutableStateOf(false)}
  var error by remember{mutableStateOf<String?>(null)}
- var running by remember{mutableStateOf(false)}
- var chosenBrain by remember{mutableStateOf("openai")}
- var savingBrain by remember{mutableStateOf(false)}
- LaunchedEffect(agent.id,token){
+ val listState= rememberLazyListState()
+ suspend fun load(){
+  loading=true
   try{
-   val prefs=ApiClient.request("GET","/v1/router",token=token)
-   val overrides=prefs.optJSONObject("agents")
-   chosenBrain=overrides?.optString(agent.id)?.takeIf{it in listOf("openai","gemini","groq")}?:prefs.optString("defaultProvider","openai")
-  }catch(_:Exception){}
+   val r=ApiClient.request("GET","/v1/agents/"+agent.id+"/chat",token=token)
+   val a=r.optJSONArray("messages")
+   messages=(0 until (a?.length()?:0)).mapNotNull{i->val x=a?.optJSONObject(i)?:return@mapNotNull null;ChatMessage(x.optString("id"),x.optString("role"),x.optString("content"),x.optString("provider").takeIf{it.isNotBlank()&&it!="null"},x.optString("model").takeIf{it.isNotBlank()&&it!="null"})}
+  }catch(e:Exception){error=e.message?:s("تعذر تحميل المحادثة","Could not load chat")}finally{loading=false}
+ }
+ LaunchedEffect(agent.id,token){load()}
+ LaunchedEffect(messages.size,sending){if(messages.isNotEmpty())listState.animateScrollToItem(messages.lastIndex)}
+ fun send(){
+  val text=draft.trim()
+  if(text.isEmpty()||sending)return
+  draft=""
+  scope.launch{
+   sending=true;error=null
+   try{
+    val r=ApiClient.request("POST","/v1/agents/"+agent.id+"/chat",JSONObject().put("prompt",text),token)
+    val u=r.optJSONObject("userMessage");val a=r.optJSONObject("assistantMessage")
+    if(u!=null&&a!=null){
+     messages=messages+ChatMessage(u.optString("id"),"user",u.optString("content"))+ChatMessage(a.optString("id"),"assistant",a.optString("content"),r.optString("provider"),r.optString("model"))
+    }else load()
+   }catch(e:Exception){error=e.message?:s("لم يتمكن الإيجينت من الرد","The agent could not respond")}
+   finally{sending=false}
+  }
  }
  Column(Modifier.fillMaxSize()){
-  PageHeader(agent.name.uppercase(),back)
-  Card(colors=CardDefaults.cardColors(containerColor=panel)){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-   Text("AGENT PROFILE",color=cyan)
-   Text(agent.name,color=Color.White,style=MaterialTheme.typography.headlineSmall)
-   Text("ID: "+agent.id+"  •  "+agent.group,color=muted)
-   Text("Center: "+agent.center,color=muted)
-   Text(if(agent.approval)"External actions require your approval." else "Approval not required",color=Color(0xFF65E6B3))
-  }}
-  Spacer(Modifier.height(10.dp))
-  Text("ASSIGNED AI BRAIN",color=cyan,style=MaterialTheme.typography.labelLarge)
-  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-   listOf("openai" to "ChatGPT","gemini" to "Gemini","groq" to "Groq").forEach{(id,label)->
-    FilterChip(selected=chosenBrain==id,onClick={chosenBrain=id},label={Text(label)},modifier=Modifier.weight(1f))
+  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+   TextButton(back){Text(s("رجوع","BACK"))}
+   Column(Modifier.weight(1f)){
+    Text(displayAgentName(agent.name),color=Color.White,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge)
+    Text(groupName(agent.group),color=muted,style=MaterialTheme.typography.bodySmall)
+   }
+   TextButton({scope.launch{load()}}){Text(s("تحديث","REFRESH"))}
+  }
+  HorizontalDivider(color=Color(0xFF26364B))
+  if(messages.isEmpty()&&!loading){
+   Column(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
+    Text(displayAgentName(agent.name),color=cyan,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+    Text(s("ابدأ محادثتك مع الإيجينت. اكتب مهمتك بالأسفل.","Start a conversation with this agent. Type below."),color=muted)
+    Spacer(Modifier.height(10.dp))
+    Text(s("سيستخدم العقل الذي اخترته في الراوتر.","The agent will use the brain selected in Router."),color=muted,style=MaterialTheme.typography.bodySmall)
+   }
+  }else{
+   LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=listState,contentPadding=PaddingValues(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+    items(messages,key={it.id}){m->ChatBubble(m)}
+    if(sending)item{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Start){Surface(color=panel2,shape=RoundedCornerShape(16.dp)){Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically){CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp);Spacer(Modifier.width(9.dp));Text(s("الإيجينت يفكر...","Agent is thinking..."),color=muted)}}}}
    }
   }
-  OutlinedButton(onClick={scope.launch{
-   savingBrain=true
-   try{ApiClient.request("POST","/v1/router",JSONObject().put("provider",chosenBrain).put("agentId",agent.id),token);error=null}
-   catch(e:Exception){error=e.message?: "Could not save AI brain"}
-   finally{savingBrain=false}
-  }},modifier=Modifier.fillMaxWidth(),enabled=!savingBrain){Text(if(savingBrain)"SAVING BRAIN..." else "SAVE AGENT BRAIN")}
-  Spacer(Modifier.height(10.dp))
-  Text("ASSIGN A REAL TASK",color=cyan,style=MaterialTheme.typography.labelLarge)
-  Text("The selected AI provider will process this task. Add its API key first in API Center.",color=muted,style=MaterialTheme.typography.bodySmall)
-  Spacer(Modifier.height(6.dp))
-  OutlinedTextField(task,{task=it},Modifier.fillMaxWidth().weight(0.7f,false),label={Text("Describe the task for "+agent.name)},minLines=3,maxLines=6)
-  Button({scope.launch{
-   running=true;error=null;result=null;model=null
-   try{
-    val response=ApiClient.request("POST","/v1/agents/"+agent.id+"/run",JSONObject().put("prompt",task),token)
-    result=response.optString("result")
-    model=response.optString("provider")+" • "+response.optString("model")
-   }catch(e:Exception){error=e.message?: "Agent could not run"}
-   finally{running=false}
-  }},Modifier.fillMaxWidth(),enabled=!running&&task.isNotBlank()){
-   if(running)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Text("▶ RUN AGENT")
+  if(error!=null)Text(error!!,Modifier.fillMaxWidth().padding(vertical=5.dp),color=Color(0xFFFF8A80),style=MaterialTheme.typography.bodySmall)
+  Surface(color=panel,shape=RoundedCornerShape(18.dp),modifier=Modifier.fillMaxWidth()){
+   Row(Modifier.padding(8.dp),verticalAlignment=Alignment.Bottom){
+    OutlinedTextField(draft,{draft=it},Modifier.weight(1f),placeholder={Text(s("اكتب رسالتك...","Message your agent..."))},maxLines=5,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Send),keyboardActions=KeyboardActions(onSend={send()}))
+    Spacer(Modifier.width(7.dp))
+    Button({send()},enabled=!sending&&draft.isNotBlank(),modifier=Modifier.height(52.dp),shape=RoundedCornerShape(13.dp)){Text(s("إرسال","SEND"))}
+   }
   }
-  if(error!=null)Text(error!!,color=Color(0xFFFF8A80),style=MaterialTheme.typography.bodySmall)
-  if(model!=null)Text("Completed by "+model,color=Color(0xFF65E6B3),style=MaterialTheme.typography.labelMedium)
-  if(result!=null)Card(Modifier.fillMaxWidth().weight(1f),colors=CardDefaults.cardColors(containerColor=panel)){
-   Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(14.dp)){
-    Text("AGENT RESULT",color=cyan,style=MaterialTheme.typography.labelLarge)
-    Spacer(Modifier.height(8.dp))
-    Text(result!!,color=Color.White,style=MaterialTheme.typography.bodyMedium)
+ }
+}
+@Composable private fun ChatBubble(message:ChatMessage){
+ val user=message.role=="user"
+ Row(Modifier.fillMaxWidth(),horizontalArrangement=if(user)Arrangement.End else Arrangement.Start){
+  Surface(color=if(user)Color(0xFF164466) else panel2,shape=RoundedCornerShape(17.dp),modifier=Modifier.fillMaxWidth(if(user)0.88f else 0.96f)){
+   Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+    Text(if(user)s("أنت","YOU") else s("الإيجينت","AGENT"),color=if(user)Color(0xFF8DE0FF) else cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+    Text(message.content,color=Color.White,style=MaterialTheme.typography.bodyMedium)
+    if(!user&&message.provider!=null)Text(listOfNotNull(message.provider,message.model).joinToString(" • "),color=muted,style=MaterialTheme.typography.labelSmall)
    }
   }
  }
 }
 @Composable private fun PageHeader(title:String,back:()->Unit){
- Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){TextButton(back){Text("← BACK")};Text(title,color=cyan,style=MaterialTheme.typography.labelLarge,modifier=Modifier.padding(top=13.dp))}
+ Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+  TextButton(back){Text(s("رجوع","BACK"))}
+  Spacer(Modifier.width(8.dp))
+  Text(title,color=cyan,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+ }
  Spacer(Modifier.height(7.dp))
 }
