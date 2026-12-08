@@ -41,7 +41,7 @@ function roleInstructions(agentId: string, original: string): string {
 
 async function callBrain(provider: Brain, key: string, system: string, prompt: string): Promise<{ text: string; model: string }> {
   if (provider === "openai" || provider === "groq") {
-    const model = provider === "openai" ? "gpt-4o-mini" : "llama-3.3-70b-versatile";
+    const model = provider === "openai" ? "gpt-5.4-mini" : "llama-3.3-70b-versatile";
     const base = provider === "openai" ? "https://api.openai.com/v1/chat/completions" : "https://api.groq.com/openai/v1/chat/completions";
     const response = await fetch(base, {
       method: "POST",
@@ -58,19 +58,18 @@ async function callBrain(provider: Brain, key: string, system: string, prompt: s
     return { text, model };
   }
 
-  const model = "gemini-2.0-flash";
-  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + encodeURIComponent(key), {
+  const model = "gemini-3.8-flash";
+  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "x-goog-api-key": key, "content-type": "application/json" },
     body: JSON.stringify({
-      systemInstruction: { parts: [{ text: system }] },
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.4, maxOutputTokens: 1800 }
+      model,
+      input: "Specialist agent instructions:\\n" + system + "\\n\\nUser task:\\n" + prompt
     })
   });
   if (!response.ok) throw new Error("gemini_provider_error_" + response.status);
-  const data = await response.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
-  const text = data.candidates?.[0]?.content?.parts?.map((part) => part.text || "").join("").trim();
+  const data = await response.json() as { output_text?: string };
+  const text = data.output_text?.trim();
   if (!text) throw new Error("empty_provider_response");
   return { text, model };
 }
