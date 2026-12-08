@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import androidx.compose.ui.unit.sp
 import com.myagents.BuildConfig
 import com.myagents.data.ApiClient
@@ -52,8 +53,8 @@ private val services=listOf(
  "supabase" to "Supabase","firebase" to "Firebase","tavily" to "Tavily Search","resend" to "Resend"
 )
 
-@Composable private fun s(ar:String,en:String):String =
- if(LocalConfiguration.current.locales[0].language.startsWith("ar")) ar else en
+private fun s(ar:String,en:String):String =
+ if(Locale.getDefault().language.startsWith("ar")) ar else en
 
 @Composable
 fun MyAgentsApp(){
