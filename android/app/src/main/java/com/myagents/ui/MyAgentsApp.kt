@@ -1211,7 +1211,7 @@ private fun buildOperationsPdf(content:String):PdfDocument{
  var pageNumber=1
  while(firstLine<layout.lineCount){
   var lastLine=firstLine
-  while(lastLine<layout.lineCount&&layout.getLineBottom(lastLine+1)-layout.getLineTop(firstLine)<=pageHeight-margin*2-30) lastLine++
+  while(lastLine<layout.lineCount&&layout.getLineBottom(lastLine)-layout.getLineTop(firstLine)<=pageHeight-margin*2-30) lastLine++
   if(lastLine==firstLine)lastLine++
   val page=document.startPage(PdfDocument.PageInfo.Builder(pageWidth,pageHeight,pageNumber++).create())
   val canvas=page.canvas
