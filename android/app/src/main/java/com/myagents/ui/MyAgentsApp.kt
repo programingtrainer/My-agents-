@@ -628,7 +628,7 @@ fun MyAgentsApp(){
   Button({runTask()},Modifier.fillMaxWidth(),enabled=!busy&&prompt.isNotBlank(),shape=RoundedCornerShape(13.dp)){
    if(busy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp,color=Color.White) else Text(s("ابدأ تنفيذ المهمة","RUN TASK"))
   }
-  if(busy){
+  if(taskId!=null && taskDetail?.optJSONObject("task")?.optString("status") !in listOf("completed","failed")){
    Surface(color=Color(0xFF10243A),shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth()){
     Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
      Text(s("مراقبة التنفيذ","LIVE TASK MONITOR"),color=cyan,fontWeight=FontWeight.Bold)
