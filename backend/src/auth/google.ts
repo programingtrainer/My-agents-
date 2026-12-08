@@ -88,14 +88,20 @@ export async function handleGoogleAuth(request: Request, env: Env, pathname: str
           grant_type: "authorization_code"
         })
       });
-      if (!tokenResponse.ok) return redirect("/?google_error=exchange", clearCookie);
+      if (!tokenResponse.ok) {
+        console.error("Google OAuth token exchange rejected", tokenResponse.status);
+        return redirect("/?google_error=exchange", clearCookie);
+      }
       const tokenData = await tokenResponse.json() as { access_token?: string };
       if (!tokenData.access_token) return redirect("/?google_error=exchange", clearCookie);
 
       const profileResponse = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
         headers: { authorization: "Bearer " + tokenData.access_token }
       });
-      if (!profileResponse.ok) return redirect("/?google_error=profile", clearCookie);
+      if (!profileResponse.ok) {
+        console.error("Google OAuth userinfo request rejected", profileResponse.status);
+        return redirect("/?google_error=profile", clearCookie);
+      }
       const profile = await profileResponse.json() as { sub?: string; email?: string; email_verified?: boolean };
       if (!profile.sub || !profile.email || profile.email_verified !== true) {
         return redirect("/?google_error=unverified", clearCookie);
@@ -129,7 +135,8 @@ export async function handleGoogleAuth(request: Request, env: Env, pathname: str
 
       const session = await createSession(env, user);
       return redirect("/#session=" + encodeURIComponent(session.token), clearCookie);
-    } catch {
+    } catch (error) {
+      console.error("Google OAuth callback failed", error instanceof Error ? error.message : "Unknown error");
       return redirect("/?google_error=failed", clearCookie);
     }
   }
