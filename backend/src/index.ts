@@ -6,6 +6,7 @@ import { websiteResponse } from "./site";
 import { handleUserProviderKeys } from "./providers/user-keys";
 import { handleRouter } from "./providers/router";
 import { handleAgentRun } from "./agents/run";
+import { handleAgentMemory } from "./agents/memory";
 import { handleAgentChat } from "./agents/chat";
 import { handleAgentTasks } from "./agents/tasks";
 import { handleAgentGroups } from "./agents/groups";
@@ -47,6 +48,9 @@ export default {
       const authResponse = await handleAuth(request, env, url.pathname);
       if (authResponse) return authResponse;
     }
+
+    const memoryResponse = await handleAgentMemory(request, env, url.pathname);
+    if (memoryResponse) return memoryResponse;
 
     const githubResponse = await handleGitHubRepositories(request, env, url.pathname);
     if (githubResponse) return githubResponse;
