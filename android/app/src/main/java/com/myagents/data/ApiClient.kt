@@ -45,7 +45,13 @@ object ApiClient {
             val responseText = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             val response = if (responseText.isBlank()) JSONObject() else JSONObject(responseText)
             if (status !in 200..299) {
-                throw ApiException(response.optString("message").takeIf { it.isNotBlank() } ?: response.optString("error").ifBlank { "Request failed ($status)" })
+                val message = response.optString("message").takeIf { it.isNotBlank() }
+                    ?: response.optString("error").takeIf { it.isNotBlank() }
+                    ?: "Request failed ($status)"
+                val details = response.optString("details").takeIf { it.isNotBlank() && it != "null" }
+                val providerStatus = response.optInt("providerStatus", 0).takeIf { it > 0 }
+                val diagnostic = listOfNotNull(details, providerStatus?.let { "HTTP $it" }).joinToString(" · ")
+                throw ApiException(if (diagnostic.isBlank()) message else "$message ($diagnostic)")
             }
             response
         } finally {
