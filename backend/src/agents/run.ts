@@ -61,37 +61,41 @@ async function callBrain(provider: Brain, key: string, system: string, prompt: s
         messages: [{ role: "system", content: system }, { role: "user", content: prompt }]
       })
     });
-    if (!response.ok) throw new Error(provider + "_provider_error_" + response.status);
-    const data = await response.json() as { choices?: Array<{ message?: { content?: string } }> };
-    const text = data.choices?.[0]?.message?.content;
+    const raw = await response.text();
+    let data: { choices?: Array<{ message?: { content?: string } }>; error?: { message?: string; code?: string } } = {};
+    try { data = JSON.parse(raw) as typeof data; } catch { /* handled below */ }
+    if (!response.ok) {
+      const reason = data.error?.code || data.error?.message || "provider_error";
+      throw new Error(provider + "_provider_error_" + response.status + ":" + reason.slice(0, 160));
+    }
+    const text = data.choices?.[0]?.message?.content?.trim();
     if (!text) throw new Error("empty_provider_response");
     return { text, model };
   }
 
-  const model = "gemini-3.8-flash";
-  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
+  const model = "gemini-2.5-flash";
+  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent", {
     method: "POST",
     headers: { "x-goog-api-key": key, "content-type": "application/json" },
     body: JSON.stringify({
-      model,
-      input: "Specialist agent instructions:\n" + system + "\n\nUser task:\n" + prompt,
-      store: false
+      systemInstruction: { parts: [{ text: system }] },
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.4, maxOutputTokens: 1800 }
     })
   });
   const raw = await response.text();
-  let data: { output_text?: string; error?: { message?: string; status?: string }; steps?: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }> } = {};
+  let data: {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    error?: { message?: string; status?: string };
+  } = {};
   try { data = JSON.parse(raw) as typeof data; } catch { /* handled below */ }
   if (!response.ok) {
     const reason = data.error?.status || data.error?.message || "provider_error";
     throw new Error("gemini_provider_error_" + response.status + ":" + reason.slice(0, 180));
   }
-  const stepText = (data.steps || [])
-    .filter((step) => step.type === "model_output")
-    .flatMap((step) => step.content || [])
-    .filter((part) => part.type === "text" && typeof part.text === "string")
+  const text = (data.candidates?.[0]?.content?.parts || [])
     .map((part) => part.text || "")
-    .join("\n");
-  const text = (data.output_text || stepText).trim();
+    .join("\n").trim();
   if (!text) throw new Error("empty_provider_response");
   return { text, model };
 }
@@ -142,7 +146,10 @@ export async function handleAgentRun(request: Request, env: Env, pathname: strin
     if (message.includes("_provider_error_429")) {
       return json({ error: "provider_rate_limited", provider, message: "The AI provider rate limit or quota was reached. Try again later or check provider billing." }, 429);
     }
-    console.error("Agent execution failed", { agentId: agent.id, provider, reason: message.slice(0, 100) });
-    return json({ error: "agent_execution_failed", provider, message: "The AI provider could not complete this task. Check the key, quota, and provider status." }, 502);
+    if (message.includes("_provider_error_400")) {
+      return json({ error: "provider_bad_request", provider, message: "The AI provider rejected the request. Check the selected model and provider settings." }, 422);
+    }
+    console.error("Agent execution failed", { agentId: agent.id, provider, reason: message.slice(0, 180) });
+    return json({ error: "agent_execution_failed", provider, message: "The AI provider could not complete this task. Check the saved key, model access, quota, and provider status." }, 502);
   }
 }
