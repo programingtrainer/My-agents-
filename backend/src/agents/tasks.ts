@@ -40,7 +40,7 @@ function extractJson(text: string): unknown {
 function validatePlan(value: unknown): PlanStep[] {
   if (!value || typeof value !== "object") throw new Error("planner_invalid_plan");
   const steps = (value as { steps?: unknown }).steps;
-  if (!Array.isArray(steps) || steps.length < 1 || steps.length > 4) throw new Error("planner_invalid_steps");
+  if (!Array.isArray(steps) || steps.length < 1 || steps.length > 3) throw new Error("planner_invalid_steps");
   const seen = new Set<string>();
   return steps.map((raw) => {
     if (!raw || typeof raw !== "object") throw new Error("planner_invalid_step");
@@ -60,10 +60,10 @@ function validatePlan(value: unknown): PlanStep[] {
 async function getLessons(env: Env, userId: string): Promise<string> {
   if (!env.DB) return "";
   const rows = await env.DB.prepare(
-    "SELECT lesson, sentiment FROM agent_lessons WHERE user_id = ? ORDER BY created_at DESC LIMIT 8"
+    "SELECT lesson, sentiment FROM agent_lessons WHERE user_id = ? ORDER BY created_at DESC LIMIT 5"
   ).bind(userId).all<{ lesson: string; sentiment: string }>();
   return (rows.results || []).map((row, index) =>
-    (index + 1) + ". [" + row.sentiment + "] " + row.lesson
+    (index + 1) + ". [" + row.sentiment + "] " + row.lesson.slice(0, 220)
   ).join("\n");
 }
 
@@ -85,7 +85,7 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
     try { body = await request.json() as Record<string, unknown>; }
     catch { return json({ error: "Invalid JSON body" }, 400); }
     const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
-    if (!prompt || prompt.length > 8000) return json({ error: "Enter a task between 1 and 8000 characters" }, 400);
+    if (!prompt || prompt.length > 5000) return json({ error: "Enter a task between 1 and 5000 characters" }, 400);
     if (!env.USER_KEYS_ENCRYPTION_KEY) return json({ error: "Secure AI execution is not configured" }, 503);
 
     const taskId = crypto.randomUUID();
@@ -99,10 +99,10 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
     try {
       const lessons = await getLessons(env, user.id);
       const catalog = AGENTS.filter((agent) => agent.enabled && !["chief_sayed", "secretary_sarah"].includes(agent.id))
-        .map((agent) => ({ id: agent.id, name: agent.name, group: agent.group }));
+        .map((agent) => ({ id: agent.id, group: agent.group }));
       const planningPrompt = [
         "Create a safe, minimal execution plan for this user task.",
-        "Choose 1 to 4 distinct specialist agents from the exact catalog below.",
+        "Choose 1 to 3 distinct specialist agents from the exact catalog below.",
         "Each step must have a narrow objective and must depend only on the task and prior step results.",
         "Do not invent agent IDs. Do not request external actions, credentials, private data, or unauthorized access.",
         "Return ONLY JSON with this shape: {\"steps\":[{\"agentId\":\"exact_id\",\"objective\":\"clear objective\"}]}",
