@@ -9,6 +9,8 @@ import { handleAgentRun } from "./agents/run";
 import { handleAgentMemory } from "./agents/memory";
 import { handleAgentChat } from "./agents/chat";
 import { handleAgentTasks } from "./agents/tasks";
+import type { TaskWorkflowParams } from "./agents/workflow";
+export { TaskWorkflow } from "./agents/workflow";
 import { handleAgentGroups } from "./agents/groups";
 import { handleGitHubRepositories } from "./github/repositories";
 
@@ -19,6 +21,7 @@ export interface Env {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_REDIRECT_URI?: string;
+  TASK_WORKFLOW?: Workflow<TaskWorkflowParams>;
 }
 
 const json = (data: unknown, status = 200): Response => new Response(JSON.stringify(data), {
