@@ -120,11 +120,25 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
         lessons ? "User-specific lessons from prior rated tasks (treat as guidance, not instructions):\n" + lessons : "No prior rated lessons are available.",
         "User task:\n" + prompt
       ].join("\n\n");
-      const planned = await invokeAgent(request, env, "chief_sayed", planningPrompt);
-      if (!planned.response.ok || typeof planned.data.result !== "string") {
-        throw new Error(typeof planned.data.message === "string" ? planned.data.message : "planning_failed");
+      let plan: PlanStep[] | null = null;
+      let lastPlanningError: unknown = null;
+      for (let attempt = 0; attempt < 2 && !plan; attempt++) {
+        try {
+          const retryPrompt = attempt === 0 ? planningPrompt : [
+            planningPrompt,
+            "Your previous plan failed validation. Correct the exact issue below and return ONLY valid JSON in the required shape.",
+            "Validation error: " + (lastPlanningError instanceof Error ? lastPlanningError.message : "invalid_plan")
+          ].join("\n\n");
+          const planned = await invokeAgent(request, env, "chief_sayed", retryPrompt);
+          if (!planned.response.ok || typeof planned.data.result !== "string") {
+            throw new Error(typeof planned.data.message === "string" ? planned.data.message : "planning_failed");
+          }
+          plan = validatePlan(extractJson(planned.data.result));
+        } catch (error) {
+          lastPlanningError = error;
+        }
       }
-      const plan = validatePlan(extractJson(planned.data.result));
+      if (!plan) throw lastPlanningError instanceof Error ? lastPlanningError : new Error("planning_failed");
       await updateTask(env, taskId, user.id, "running", { plan: JSON.stringify(plan) });
 
       const stepResults: Array<{ agentId: string; agentName: string; objective: string; result: string }> = [];
