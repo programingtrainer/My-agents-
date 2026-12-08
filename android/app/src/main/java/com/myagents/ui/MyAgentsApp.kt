@@ -4,6 +4,9 @@ package com.myagents.ui
 
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -42,6 +45,7 @@ import org.json.JSONObject
 private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, INTEGRATIONS, ROUTER, AGENTS, CHAT }
 private data class Agent(val id:String,val name:String,val group:String,val center:String,val approval:Boolean)
 private data class ChatMessage(val id:String,val role:String,val content:String,val provider:String?=null,val model:String?=null,val pending:Boolean=false,val failed:Boolean=false)
+private data class LocalAttachment(val uri:Uri,val name:String,val mimeType:String?)
 private val bg=Color(0xFF080D18)
 private val panel=Color(0xFF111C2D)
 private val panel2=Color(0xFF17263A)
@@ -393,6 +397,22 @@ fun MyAgentsApp(){
 
 @Composable private fun AgentChat(agent:Agent,token:String,back:()->Unit){
  val scope=rememberCoroutineScope()
+ val context=LocalContext.current
+ var attachments by remember(agent.id){mutableStateOf<List<LocalAttachment>>(emptyList())}
+ var attachmentNotice by remember{mutableStateOf<String?>(null)}
+ val attachmentPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris->
+  val selected=uris.map { uri ->
+   try{ context.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION) }catch(_:Exception){}
+   val name=runCatching {
+    context.contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use { cursor ->
+     if(cursor.moveToFirst()) cursor.getString(0) else null
+    }
+   }.getOrNull() ?: uri.lastPathSegment ?: "attachment"
+   LocalAttachment(uri,name,context.contentResolver.getType(uri))
+  }
+  attachments=(attachments+selected).distinctBy{it.uri}.take(10)
+  attachmentNotice=if(selected.isNotEmpty()) s("تم اختيار الملفات على الجهاز. رفعها وإرسال محتواها يحتاج تفعيل التخزين الآمن أولاً.","Files selected locally. Secure upload must be enabled before their contents can be sent.") else null
+ }
  var messages by remember(agent.id){mutableStateOf<List<ChatMessage>>(emptyList())}
  var draft by remember{mutableStateOf("")}
  var loading by remember{mutableStateOf(true)}
@@ -504,7 +524,18 @@ fun MyAgentsApp(){
    }
   }
   Surface(color=panel,shape=RoundedCornerShape(19.dp),modifier=Modifier.fillMaxWidth(),shadowElevation=6.dp){
-   Column(Modifier.padding(9.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+   Column(Modifier.padding(9.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+    if(attachments.isNotEmpty()){
+     Text(s("المرفقات المختارة","SELECTED ATTACHMENTS"),color=cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+     attachments.forEach { file ->
+      Row(Modifier.fillMaxWidth().background(panel2,RoundedCornerShape(10.dp)).padding(horizontal=10.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+       Text(if(file.mimeType?.startsWith("image/")==true) "IMG" else if(file.mimeType?.startsWith("video/")==true) "VID" else "FILE",color=cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+       Text(file.name,Modifier.weight(1f),color=Color.White,style=MaterialTheme.typography.bodySmall,maxLines=1)
+       TextButton({attachments=attachments.filterNot{it.uri==file.uri};attachmentNotice=null},contentPadding=PaddingValues(4.dp)){Text("×",color=muted)}
+      }
+     }
+    }
+    if(attachmentNotice!=null) Text(attachmentNotice!!,color=Color(0xFFFFC46B),style=MaterialTheme.typography.bodySmall)
     OutlinedTextField(
      value=draft,onValueChange={draft=it},
      modifier=Modifier.fillMaxWidth(),
@@ -515,8 +546,13 @@ fun MyAgentsApp(){
      shape=RoundedCornerShape(14.dp)
     )
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-     Text(s("MY AGENTS  •  SECURE SESSION","MY AGENTS  •  SECURE SESSION"),color=muted,style=MaterialTheme.typography.labelSmall)
-     Button({send()},enabled=!sending&&draft.isNotBlank(),shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=22.dp,vertical=10.dp)){
+     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+      IconButton(onClick={attachmentPicker.launch(arrayOf("*/*"))},enabled=!sending){
+       Text("+",color=cyan,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Light)
+      }
+      Text(s("إضافة ملف","ADD FILE"),color=muted,style=MaterialTheme.typography.labelSmall)
+     }
+     Button({send()},enabled=!sending&&draft.isNotBlank()&&attachments.isEmpty(),shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=22.dp,vertical=10.dp)){
       if(sending)CircularProgressIndicator(Modifier.size(17.dp),strokeWidth=2.dp,color=Color.White)
       else Text(s("إرسال","SEND"),fontWeight=FontWeight.Bold)
      }
