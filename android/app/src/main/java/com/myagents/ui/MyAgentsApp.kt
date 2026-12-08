@@ -41,11 +41,13 @@ import com.myagents.data.ApiClient
 import com.myagents.data.SessionStore
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import org.json.JSONArray
 
 private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, INTEGRATIONS, ROUTER, GITHUB_REPO, AGENTS, CHAT }
 private data class Agent(val id:String,val name:String,val group:String,val center:String,val approval:Boolean)
 private data class ChatMessage(val id:String,val role:String,val content:String,val provider:String?=null,val model:String?=null,val pending:Boolean=false,val failed:Boolean=false)
 private data class LocalAttachment(val uri:Uri,val name:String,val mimeType:String?)
+private data class RepoSourceFile(val name:String,val content:String)
 private val bg=Color(0xFF080D18)
 private val panel=Color(0xFF111C2D)
 private val panel2=Color(0xFF17263A)
@@ -134,7 +136,25 @@ fun MyAgentsApp(){
  var busy by remember{mutableStateOf(false)}
  var message by remember{mutableStateOf<String?>(null)}
  var repoUrl by remember{mutableStateOf<String?>(null)}
+ var projectFiles by remember{mutableStateOf<List<RepoSourceFile>>(emptyList())}
  val context=LocalContext.current
+ val sourcePicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris->
+  try{
+   val accepted=uris.map { uri ->
+    val displayName=runCatching{context.contentResolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use{cur->if(cur.moveToFirst())cur.getString(0)else null}}.getOrNull()?:uri.lastPathSegment?: "source.txt"
+    val extension=displayName.substringAfterLast('.', "").lowercase()
+    val allowed=setOf("kt","java","py","js","ts","tsx","jsx","html","css","json","md","txt","xml","gradle","kts","yml","yaml","toml","sql","sh","properties","c","cpp","h","cs","dart","go","rs","php")
+    if(extension !in allowed) throw IllegalArgumentException(s("الملف $displayName ليس ملفًا نصيًا برمجيًا مدعومًا.","$displayName is not a supported text source file."))
+    val bytes=context.contentResolver.openInputStream(uri)?.use{it.readBytes()}?:ByteArray(0)
+    if(bytes.isEmpty()||bytes.size>100_000) throw IllegalArgumentException(s("حجم $displayName غير مناسب (الحد 100KB لكل ملف).","$displayName is empty or exceeds 100 KB."))
+    RepoSourceFile(displayName,String(bytes,Charsets.UTF_8))
+   }
+   val combined=(projectFiles+accepted).distinctBy{it.name}
+   if(combined.sumOf{it.content.toByteArray(Charsets.UTF_8).size}>450_000) throw IllegalArgumentException(s("إجمالي الملفات يتجاوز 450KB.","Combined source files exceed 450 KB."))
+   projectFiles=combined.take(50)
+   message=null
+  }catch(e:Exception){message=e.message?:s("تعذر قراءة الملفات","Could not read files")}
+ }
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(13.dp)){
   PageHeader(s("إنشاء مستودع GitHub","CREATE GITHUB REPOSITORY"),back)
   Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF10243A)),shape=RoundedCornerShape(20.dp)){
@@ -150,9 +170,21 @@ fun MyAgentsApp(){
    Column(Modifier.weight(1f)){Text(s("مستودع خاص","Private repository"),color=Color.White,fontWeight=FontWeight.SemiBold);Text(s("لن يكون ظاهرًا للعامة.","Only you and collaborators can access it."),color=muted,style=MaterialTheme.typography.bodySmall)}
    Switch(checked=privateRepo,onCheckedChange={privateRepo=it})
   }
+  OutlinedButton(onClick={sourcePicker.launch(arrayOf("*/*"))},Modifier.fillMaxWidth(),enabled=!busy,shape=RoundedCornerShape(13.dp)){
+   Text(s("+ إضافة ملفات المشروع النصية"," + ADD PROJECT SOURCE FILES"))
+  }
+  if(projectFiles.isNotEmpty()){
+   Text(s("ملفات المشروع المختارة: "+projectFiles.size,"Selected project files: "+projectFiles.size),color=cyan,fontWeight=FontWeight.SemiBold)
+   projectFiles.forEach{file->
+    Row(Modifier.fillMaxWidth().background(panel2,RoundedCornerShape(10.dp)).padding(horizontal=10.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically){
+     Text(file.name,Modifier.weight(1f),color=Color.White,style=MaterialTheme.typography.bodySmall,maxLines=1)
+     TextButton({projectFiles=projectFiles.filterNot{it.name==file.name}}){Text("×",color=muted)}
+    }
+   }
+  }
   if(message!=null)Text(message!!,color=if(repoUrl!=null)green else Color(0xFFFFC46B),style=MaterialTheme.typography.bodySmall)
   if(repoUrl!=null)TextButton({try{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(repoUrl)))}catch(_:Exception){}}){Text(s("فتح المستودع على GitHub","OPEN REPOSITORY ON GITHUB"),color=cyan)}
-  Button(onClick={scope.launch{busy=true;message=null;repoUrl=null;try{val body=JSONObject().put("name",name.trim()).put("description",description.trim()).put("private",privateRepo);val result=ApiClient.request("POST","/v1/github/repositories",body,token);val repository=result.optJSONObject("repository");repoUrl=repository?.optString("url")?.takeIf{it.isNotBlank()};message=s("تم إنشاء المستودع بنجاح. الملفات المضافة: ","Repository created successfully. Files committed: ")+result.optInt("filesCommitted",0)}catch(e:Exception){message=e.message?:s("تعذر إنشاء المستودع","Could not create repository")}finally{busy=false}}},Modifier.fillMaxWidth().height(52.dp),enabled=!busy&&name.matches(Regex("[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?"))&&!name.endsWith(".git",true),shape=RoundedCornerShape(14.dp)){
+  Button(onClick={scope.launch{busy=true;message=null;repoUrl=null;try{val files=JSONArray();projectFiles.forEach{files.put(JSONObject().put("path",it.name).put("content",it.content))};val body=JSONObject().put("name",name.trim()).put("description",description.trim()).put("private",privateRepo).put("files",files);val result=ApiClient.request("POST","/v1/github/repositories",body,token);val repository=result.optJSONObject("repository");repoUrl=repository?.optString("url")?.takeIf{it.isNotBlank()};message=s("تم إنشاء المستودع بنجاح. الملفات المضافة: ","Repository created successfully. Files committed: ")+result.optInt("filesCommitted",0)}catch(e:Exception){message=e.message?:s("تعذر إنشاء المستودع","Could not create repository")}finally{busy=false}}},Modifier.fillMaxWidth().height(52.dp),enabled=!busy&&name.matches(Regex("[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?"))&&!name.endsWith(".git",true),shape=RoundedCornerShape(14.dp)){
    if(busy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Text(s("إنشاء المستودع","CREATE REPOSITORY"),fontWeight=FontWeight.Bold)
   }
   Text(s("احفظ GitHub Personal Access Token في مركز API أولًا، بصلاحية إنشاء المستودعات وكتابة محتوياتها. لا تضع الرمز في المحادثة أو داخل الكود.","Save a GitHub Personal Access Token in API Center first, with repository creation and contents write permissions. Never paste the token into chat or source code."),color=muted,style=MaterialTheme.typography.bodySmall)
