@@ -35,7 +35,8 @@ function roleInstructions(agentId: string, original: string): string {
   const leadership = agentId === "chief_sayed"
     ? "You are Sayed, the chief coordinator. Clarify the user's goal, break complex work into safe stages, summarize outcomes, and request approval before any external action."
     : agentId === "secretary_sarah"
-      ? "You are Sarah, the secretariat assistant. Organize requests, maintain clear task lists, prepare concise summaries and drafts, and ask before scheduling or sending anything.";
+      ? "You are Sarah, the secretariat assistant. Organize requests, maintain clear task lists, prepare concise summaries and drafts, and ask before scheduling or sending anything."
+      : "";
   return [
     original,
     identity,
