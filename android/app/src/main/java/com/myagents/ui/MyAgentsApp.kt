@@ -296,6 +296,59 @@ fun MyAgentsApp(){
   TextButton(logout,Modifier.align(Alignment.End)){Text(s("تسجيل الخروج","SIGN OUT"),color=muted)}
  }
 }
+@Composable private fun TaskCommandScreen(token:String,back:()->Unit){
+ val scope=rememberCoroutineScope()
+ var prompt by remember{mutableStateOf("")}
+ var busy by remember{mutableStateOf(false)}
+ var note by remember{mutableStateOf<String?>(null)}
+ var result by remember{mutableStateOf<String?>(null)}
+ var taskId by remember{mutableStateOf<String?>(null)}
+ var correction by remember{mutableStateOf("")}
+ var rated by remember{mutableStateOf(false)}
+ fun runTask(){
+  if(prompt.isBlank()||busy)return
+  scope.launch{
+   busy=true;note=null;result=null;taskId=null;rated=false
+   try{
+    val response=ApiClient.request("POST","/v1/tasks",JSONObject().put("prompt",prompt.trim()),token)
+    taskId=response.optString("taskId")
+    result=response.optString("result").takeIf{it.isNotBlank()&&it!="null"}
+    note=if(result!=null)s("اكتملت المهمة.","Task completed.") else s("تم استلام المهمة.","Task received.")
+   }catch(e:Exception){note=e.message?:s("فشل تنفيذ المهمة.","Task failed.")}
+   finally{busy=false}
+  }
+ }
+ fun rate(score:Int){
+  val id=taskId?:return
+  scope.launch{
+   try{
+    ApiClient.request("POST","/v1/tasks/"+id+"/feedback",JSONObject().put("rating",score).put("feedback",correction.trim()),token)
+    rated=true;note=s("تم حفظ التقييم والدروس المستفادة.","Feedback and lessons saved.")
+   }catch(e:Exception){note=e.message}
+  }
+ }
+ Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  PageHeader(s("مركز تنفيذ المهام","MULTI-AGENT TASK CENTER"),back)
+  Text(s("سيد يخطط للمهمة ويختار الوكلاء المتخصصين ويمرر نتائجهم لبعض ثم يجمع الإجابة.","Sayed plans the task, selects specialists, shares their findings, and synthesizes the result."),color=muted,style=MaterialTheme.typography.bodySmall)
+  OutlinedTextField(prompt,{prompt=it},Modifier.fillMaxWidth(),label={Text(s("اكتب المهمة","Describe your task"))},minLines=4,maxLines=7,shape=RoundedCornerShape(13.dp))
+  Button({runTask()},Modifier.fillMaxWidth(),enabled=!busy&&prompt.isNotBlank(),shape=RoundedCornerShape(13.dp)){
+   if(busy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp,color=Color.White) else Text(s("ابدأ تنفيذ المهمة","RUN TASK"))
+  }
+  if(note!=null)Text(note!!,color=if(result!=null)green else Color(0xFFFFC46B),style=MaterialTheme.typography.bodySmall)
+  if(result!=null){
+   Text(s("النتيجة النهائية","FINAL RESULT"),color=cyan,fontWeight=FontWeight.Bold)
+   Surface(color=panel,shape=RoundedCornerShape(15.dp),modifier=Modifier.fillMaxWidth()){
+    Text(result!!,Modifier.padding(13.dp),color=Color.White,style=MaterialTheme.typography.bodyMedium)
+   }
+   Text(s("قيّم النتيجة وأخبر الوكلاء بما يجب تحسينه.","Rate the result and tell agents what to improve."),color=muted,style=MaterialTheme.typography.bodySmall)
+   OutlinedTextField(correction,{correction=it},Modifier.fillMaxWidth(),label={Text(s("ملاحظاتك","Your feedback"))},minLines=2,maxLines=4)
+   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)){
+    (1..5).forEach{score->OutlinedButton({rate(score)},Modifier.weight(1f),enabled=!rated){Text(score.toString(),color=cyan)}}
+   }
+  }
+ }
+}
+
 @Composable private fun ActionTile(title:String,subtitle:String,modifier:Modifier,onClick:()->Unit){
  Card(modifier.clickable(onClick=onClick),colors=CardDefaults.cardColors(containerColor=panel2),shape=RoundedCornerShape(17.dp),elevation=CardDefaults.cardElevation(defaultElevation=3.dp)){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){Text(title,color=cyan,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelLarge);Text(subtitle,color=muted,style=MaterialTheme.typography.bodySmall)}}
 }
