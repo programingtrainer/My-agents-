@@ -124,9 +124,20 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
     const now = new Date().toISOString();
     const title = typeof body.title === "string" && body.title.trim()
       ? body.title.trim().slice(0, 120) : prompt.slice(0, 100);
-    await env.DB.prepare(
-      "INSERT INTO agent_tasks (id, user_id, title, prompt, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'queued', ?, ?)"
-    ).bind(taskId, user.id, title, prompt, now, now).run();
+    // Enforce a per-user active-task ceiling atomically in the INSERT itself.
+    // This avoids a read-then-write race when several requests arrive together.
+    const inserted = await env.DB.prepare(
+      "INSERT INTO agent_tasks (id, user_id, title, prompt, status, created_at, updated_at) " +
+      "SELECT ?, ?, ?, ?, 'queued', ?, ? " +
+      "WHERE (SELECT COUNT(*) FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running')) < 3"
+    ).bind(taskId, user.id, title, prompt, now, now, user.id).run();
+    if ((inserted.meta?.changes ?? 0) !== 1) {
+      return json({
+        error: "active_task_limit_reached",
+        message: "You already have 3 active tasks. Wait for one to finish before starting another.",
+        activeTaskLimit: 3
+      }, 429);
+    }
 
     try {
       await env.TASK_WORKFLOW.create({ id: taskId, params: { taskId, userId: user.id } });
