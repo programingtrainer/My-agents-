@@ -567,48 +567,42 @@ fun MyAgentsApp(){
   }
  }
  LaunchedEffect(token){try{loadHistory()}catch(e:Exception){note=e.message}}
+ LaunchedEffect(taskId){
+  val id=taskId?:return@LaunchedEffect
+  repeat(900){
+   try{
+    loadDetail(id)
+    val task=taskDetail?.optJSONObject("task")
+    val status=task?.optString("status")
+    val steps=taskDetail?.optJSONArray("steps")
+    agentReports=(0 until (steps?.length()?:0)).mapNotNull{index->
+     val item=steps?.optJSONObject(index)?:return@mapNotNull null
+     val output=item.optString("result")
+     if(output.isBlank()||output=="null")null else item.optString("agent_id") to output
+    }
+    if(status=="completed"||status=="failed"){
+     loadHistory()
+     return@LaunchedEffect
+    }
+   }catch(_:Exception){}
+   delay(2000)
+  }
+ }
  fun runTask(){
   if(prompt.isBlank()||busy)return
   scope.launch{
    busy=true;note=null;result=null;agentReports=emptyList();taskId=null;taskDetail=null;rated=false
-   val previousIds=runCatching{loadHistory();taskHistory.map{it.optString("id")}.toSet()}.getOrDefault(emptySet())
-   val monitor=scope.launch{
-    repeat(100){
-     if(!busy)return@launch
-     try{
-      val rows=ApiClient.request("GET","/v1/tasks",token=token).optJSONArray("tasks")
-      val latest=(0 until (rows?.length()?:0)).mapNotNull{rows?.optJSONObject(it)}
-       .firstOrNull{it.optString("id").isNotBlank()&&it.optString("id") !in previousIds}
-      if(latest!=null){
-       val id=latest.optString("id")
-       taskId=id
-       loadDetail(id)
-       val status=taskDetail?.optJSONObject("task")?.optString("status")
-       if(status=="completed"||status=="failed")return@launch
-      }
-     }catch(_:Exception){}
-     delay(1500)
-    }
-   }
    try{
     val response=ApiClient.request("POST","/v1/tasks",JSONObject().put("prompt",prompt.trim()),token)
     taskId=response.optString("taskId").takeIf{it.isNotBlank()&&it!="null"}
     result=response.optString("result").takeIf{it.isNotBlank()&&it!="null"}
-    val reports=response.optJSONArray("steps")
-    agentReports=(0 until (reports?.length()?:0)).mapNotNull{index->
-     val item=reports?.optJSONObject(index)?:return@mapNotNull null
-     val agent=item.optString("agentName","Specialist")
-     val output=item.optString("result")
-     if(output.isBlank())null else agent to output
-    }
     taskId?.let{runCatching{loadDetail(it)}}
-    note=if(result!=null)s("اكتملت المهمة.","Task completed.") else s("تم استلام المهمة.","Task received.")
+    note=if(result!=null)s("اكتملت المهمة.","Task completed.") else s("تم استلام المهمة. جارٍ التنفيذ في الخلفية.","Task accepted. Running in background.")
     loadHistory()
    }catch(e:Exception){
-    note=e.message?:s("فشل تنفيذ المهمة.","Task failed.")
+    note=e.message?:s("فشل إنشاء المهمة.","Could not create task.")
     runCatching{loadHistory()}
    }finally{
-    monitor.cancel()
     busy=false
    }
   }
