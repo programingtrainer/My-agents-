@@ -1,7 +1,7 @@
 const encoder = new TextEncoder();
 const AAD_PREFIX = "my-agents:user-provider-key:v1";
 
-export type ProviderId = "openai" | "gemini" | "groq";
+export type ProviderId = "openai" | "gemini" | "groq" | "github" | "cloudflare" | "huggingface" | "telegram" | "discord" | "slack" | "notion" | "supabase" | "firebase" | "tavily" | "resend";
 
 function decodeBase64(value: string): Uint8Array {
   const binary = atob(value);
