@@ -202,7 +202,14 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
     const rows = await env.DB.prepare(
       "SELECT t.id, t.title, t.status, t.created_at, t.updated_at, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id) AS total_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'completed') AS completed_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'running') AS running_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'failed') AS failed_steps FROM agent_tasks t WHERE t.user_id = ? ORDER BY t.created_at DESC LIMIT 50"
     ).bind(user.id).all();
-    return json({ tasks: rows.results || [] });
+    const active = await env.DB.prepare(
+      "SELECT COUNT(*) AS active_count FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running')"
+    ).bind(user.id).first<{ active_count: number }>();
+    return json({
+      tasks: rows.results || [],
+      activeTaskCount: Number(active?.active_count || 0),
+      activeTaskLimit: 3
+    });
   }
   return json({ error: "Method not allowed" }, 405);
 }
