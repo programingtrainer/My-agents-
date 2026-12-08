@@ -268,28 +268,6 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
   if (!agent || !agent.enabled) return json({ error: "Agent is unavailable" }, 404);
   if (!prompt.trim() || prompt.length > 12000) return json({ error: "Enter a task between 1 and 12000 characters" }, 400);
   const rows = await env.DB.prepare(
-      "SELECT id, agent_id, tool_name, status, input_summary, result_summary, error_code, duration_ms, created_at FROM agent_tool_runs WHERE user_id = ? ORDER BY created_at DESC LIMIT 50"
-    ).bind(auditUser.id).all();
-    return json({ runs: rows.results || [] });
-  }
-  const match = /^\/v1\/agents\/([a-z0-9_-]+)\/run$/.exec(pathname);
-  if (!match) return null;
-  if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
-  if (!env.DB || !env.USER_KEYS_ENCRYPTION_KEY) return json({ error: "Secure AI execution is not configured on the server" }, 503);
-  const user = await requireUser(request, env);
-  if (!user) return json({ error: "Authentication required" }, 401);
-
-  const agent = getAgent(match[1]);
-  if (!agent || !agent.enabled) return json({ error: "Agent is unavailable" }, 404);
-
-  let body: Record<string, unknown>;
-  try { body = await request.json() as Record<string, unknown>; }
-  catch { return json({ error: "Invalid JSON body" }, 400); }
-  if (typeof body.prompt !== "string" || !prompt.trim() || body.prompt.length > 12000) {
-    return json({ error: "Enter a task between 1 and 12000 characters" }, 400);
-  }
-
-  const rows = await env.DB.prepare(
     "SELECT agent_id, provider FROM user_router_preferences WHERE user_id = ? AND agent_id IN ('*', ?)"
   ).bind(userId, agent.id).all<{ agent_id: string; provider: string }>();
   const selected = rows.results?.find((row) => row.agent_id === agent.id)?.provider
@@ -387,7 +365,6 @@ export async function handleAgentRun(request: Request, env: Env, pathname: strin
   const match = /^\\/v1\\/agents\\/([a-z0-9_-]+)\\/run$/.exec(pathname);
   if (!match) return null;
   if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
-  if (!env.DB || !env.USER_KEYS_ENCRYPTION_KEY) return json({ error: "Secure AI execution is not configured on the server" }, 503);
   const user = await requireUser(request, env);
   if (!user) return json({ error: "Authentication required" }, 401);
   let body: Record<string, unknown>;
