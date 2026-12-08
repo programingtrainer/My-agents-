@@ -9,6 +9,12 @@ on:
       - "*.gradle.kts"
       - "gradle.properties"
       - ".github/workflows/android-apk.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - "*.gradle.kts"
+      - "gradle.properties"
+      - ".github/workflows/android-apk.yml"
 
 permissions:
   contents: read
