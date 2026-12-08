@@ -308,13 +308,46 @@ fun MyAgentsApp(){
 }
 @Composable private fun AgentDirectory(agents:List<Agent>,back:()->Unit,open:(Agent)->Unit){
  var q by remember{mutableStateOf("")}
- Column(Modifier.fillMaxSize()){
-  PageHeader(s("دليل الإيجينتات","AGENT DIRECTORY"),back)
-  OutlinedTextField(q,{q=it},Modifier.fillMaxWidth(),label={Text(s("ابحث عن إيجينت أو تخصص...","Search agents or specialties..."))},singleLine=true)
-  LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
-   items(agents.filter{it.name.contains(q,true)||it.group.contains(q,true)||it.id.contains(q,true)},key={it.id}){a->
-    Card(Modifier.fillMaxWidth().clickable{open(a)},colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(16.dp),elevation=CardDefaults.cardElevation(defaultElevation=2.dp)){
-     Row(Modifier.fillMaxWidth().padding(14.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(displayAgentName(a.name),color=Color.White,fontWeight=FontWeight.SemiBold);Text(groupName(a.group),color=muted,style=MaterialTheme.typography.bodySmall)};Text(s("فتح","OPEN"),color=cyan)}
+ val filtered=agents.filter{it.name.contains(q,true)||it.group.contains(q,true)||it.id.contains(q,true)}
+ Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  PageHeader(s("دليل الوكلاء","AGENT DIRECTORY"),back)
+  Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF10243A)),shape=RoundedCornerShape(20.dp)){
+   Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+    Text(s("شبكة الوكلاء المتخصصة","SPECIALIST AGENT NETWORK"),color=cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.Bottom,horizontalArrangement=Arrangement.SpaceBetween){
+     Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
+      Text(s("اختر فريقك","Choose your team"),color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+      Text(s("كل وكيل له دور ومجال عمل محدد.","Every agent has a defined role and specialty."),color=muted,style=MaterialTheme.typography.bodySmall)
+     }
+     Text(agents.size.toString(),color=cyan,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.ExtraBold)
+    }
+   }
+  }
+  OutlinedTextField(q,{q=it},Modifier.fillMaxWidth(),label={Text(s("ابحث بالاسم أو التخصص أو الرمز","Search name, specialty or ID"))},singleLine=true,shape=RoundedCornerShape(15.dp))
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+   Text(s("الوكلاء المتاحون","AVAILABLE AGENTS"),color=Color.White,style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.Bold)
+   Text(filtered.size.toString()+" / "+agents.size,color=muted,style=MaterialTheme.typography.labelSmall)
+  }
+  if(filtered.isEmpty()){
+   Surface(color=panel,shape=RoundedCornerShape(16.dp),modifier=Modifier.fillMaxWidth()){
+    Text(s("لا توجد نتائج مطابقة لبحثك.","No agents match your search."),Modifier.padding(18.dp),color=muted)
+   }
+  }else{
+   LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=8.dp)){
+    items(filtered,key={it.id}){agent->
+     Card(Modifier.fillMaxWidth().clickable{open(agent)},colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(17.dp),elevation=CardDefaults.cardElevation(defaultElevation=2.dp)){
+      Row(Modifier.fillMaxWidth().padding(horizontal=13.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+       Surface(color=Color(0xFF17344C),shape=RoundedCornerShape(13.dp)){
+        Text(agent.name.take(1).uppercase(),Modifier.padding(horizontal=14.dp,vertical=12.dp),color=cyan,fontWeight=FontWeight.Black,style=MaterialTheme.typography.titleMedium)
+       }
+       Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+        Text(displayAgentName(agent.name),color=Color.White,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleSmall)
+        Text(groupName(agent.group),color=muted,style=MaterialTheme.typography.bodySmall)
+        Text(if(agent.approval)s("يتطلب موافقة قبل الإجراءات","Approval required for actions") else s("جاهز للمساعدة","Ready to assist"),color=if(agent.approval)Color(0xFFFFC46B) else green,style=MaterialTheme.typography.labelSmall)
+       }
+       Text("›",color=cyan,style=MaterialTheme.typography.headlineMedium)
+      }
+     }
     }
    }
   }
