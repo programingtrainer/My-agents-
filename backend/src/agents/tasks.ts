@@ -290,7 +290,7 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
     ).bind(taskMatch[1], user.id).first<TaskRow>();
     if (!task) return json({ error: "Task not found" }, 404);
     const steps = await env.DB.prepare(
-      "SELECT sequence_no, agent_id, objective, status, result, error, created_at, updated_at FROM agent_task_steps WHERE task_id = ? AND user_id = ? ORDER BY sequence_no"
+      "SELECT sequence_no, parallel_group AS parallelGroup, agent_id, objective, status, result, error, created_at, updated_at FROM agent_task_steps WHERE task_id = ? AND user_id = ? ORDER BY sequence_no"
     ).bind(task.id, user.id).all();
     return json({ task, steps: steps.results || [] });
   }
