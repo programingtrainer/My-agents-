@@ -39,7 +39,7 @@ import org.json.JSONObject
 
 private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, INTEGRATIONS, ROUTER, AGENTS, CHAT }
 private data class Agent(val id:String,val name:String,val group:String,val center:String,val approval:Boolean)
-private data class ChatMessage(val id:String,val role:String,val content:String,val provider:String?=null,val model:String?=null)
+private data class ChatMessage(val id:String,val role:String,val content:String,val provider:String?=null,val model:String?=null,val failed:Boolean=false)
 private val bg=Color(0xFF080D18)
 private val panel=Color(0xFF111C2D)
 private val panel2=Color(0xFF17263A)
@@ -304,15 +304,21 @@ fun MyAgentsApp(){
   val text=draft.trim()
   if(text.isEmpty()||sending)return
   draft=""
+  val localId="pending-"+System.nanoTime().toString()
+  messages=messages+ChatMessage(localId,"user",text)
   scope.launch{
    sending=true;error=null
    try{
     val r=ApiClient.request("POST","/v1/agents/"+agent.id+"/chat",JSONObject().put("prompt",text),token)
     val u=r.optJSONObject("userMessage");val a=r.optJSONObject("assistantMessage")
     if(u!=null&&a!=null){
-     messages=messages+ChatMessage(u.optString("id"),"user",u.optString("content"))+ChatMessage(a.optString("id"),"assistant",a.optString("content"),r.optString("provider"),r.optString("model"))
+     messages=messages.filterNot{it.id==localId}+ChatMessage(u.optString("id"),"user",u.optString("content"))+ChatMessage(a.optString("id"),"assistant",a.optString("content"),r.optString("provider"),r.optString("model"))
     }else load()
-   }catch(e:Exception){draft=text;error=e.message?:s("لم يتمكن الإيجينت من الرد","The agent could not respond")}
+   }catch(e:Exception){
+    messages=messages.map{if(it.id==localId)it.copy(failed=true) else it}
+    draft=text
+    error=e.message?:s("لم يتمكن الإيجينت من الرد","The agent could not respond")
+   }
    finally{sending=false}
   }
  }
@@ -324,7 +330,9 @@ fun MyAgentsApp(){
     Text(groupName(agent.group),color=muted,style=MaterialTheme.typography.bodySmall)
    }
    TextButton({scope.launch{load()}}){Text(s("تحديث","REFRESH"))}
+   }
   }
+  Spacer(Modifier.height(10.dp))
   HorizontalDivider(color=Color(0xFF26364B))
   if(messages.isEmpty()&&!loading){
    Column(Modifier.weight(1f).fillMaxWidth(),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
@@ -356,6 +364,7 @@ fun MyAgentsApp(){
    Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
     Text(if(user)s("أنت","YOU") else s("الإيجينت","AGENT"),color=if(user)Color(0xFF8DE0FF) else cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
     Text(message.content,color=Color.White,style=MaterialTheme.typography.bodyMedium)
+    if(user&&message.failed)Text(s("لم يتم الإرسال — أعد المحاولة بعد حل الخطأ","Not delivered — retry after fixing the error"),color=Color(0xFFFFB4AB),style=MaterialTheme.typography.labelSmall)
     if(!user&&message.provider!=null)Text(listOfNotNull(message.provider,message.model).joinToString(" • "),color=muted,style=MaterialTheme.typography.labelSmall)
    }
   }
