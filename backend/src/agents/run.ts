@@ -58,13 +58,14 @@ async function callBrain(provider: Brain, key: string, system: string, prompt: s
     return { text, model };
   }
 
-  const model = "gemini-2.5-flash";
+  const model = "gemini-3.8-flash";
   const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
     method: "POST",
     headers: { "x-goog-api-key": key, "content-type": "application/json" },
     body: JSON.stringify({
       model,
-      input: "Specialist agent instructions:\\n" + system + "\\n\\nUser task:\\n" + prompt
+      input: "Specialist agent instructions:\\n" + system + "\\n\\nUser task:\\n" + prompt,
+      store: false
     })
   });
   if (!response.ok) throw new Error("gemini_provider_error_" + response.status);
