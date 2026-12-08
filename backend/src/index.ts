@@ -13,6 +13,7 @@ import type { TaskWorkflowParams } from "./agents/workflow";
 export { TaskWorkflow } from "./agents/workflow";
 import { handleAgentGroups } from "./agents/groups";
 import { handleGitHubRepositories } from "./github/repositories";
+import { handleAgentOperations, runScheduledOperations } from "./agents/operations";
 
 export interface Env {
   APP_ENV: string;
@@ -51,6 +52,9 @@ export default {
       const authResponse = await handleAuth(request, env, url.pathname);
       if (authResponse) return authResponse;
     }
+
+    const operationsResponse = await handleAgentOperations(request, env, url.pathname);
+    if (operationsResponse) return operationsResponse;
 
     const memoryResponse = await handleAgentMemory(request, env, url.pathname);
     if (memoryResponse) return memoryResponse;
@@ -109,5 +113,11 @@ export default {
     }
 
     return json({ error: "Not found" }, 404);
+  },
+  scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): void {
+    const hourly = controller.cron === "0 * * * *";
+    ctx.waitUntil(runScheduledOperations(env, controller.scheduledTime, hourly).catch((error) => {
+      console.error("Scheduled operations monitor failed", error instanceof Error ? error.message : "unknown_error");
+    }));
   }
 } satisfies ExportedHandler<Env>;
