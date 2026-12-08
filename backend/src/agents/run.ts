@@ -136,7 +136,8 @@ async function executeWebSearch(
     })).filter((item) => item.url.startsWith("https://") || item.url.startsWith("http://"))
   };
 }
-\nexport async function handleAgentRun(request: Request, env: Env, pathname: string): Promise<Response | null> {
+
+export async function handleAgentRun(request: Request, env: Env, pathname: string): Promise<Response | null> {
   const match = /^\/v1\/agents\/([a-z0-9_-]+)\/run$/.exec(pathname);
   if (!match) return null;
   if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
