@@ -2,6 +2,8 @@ import type { Env } from "../index";
 
 const encoder = new TextEncoder();
 const SESSION_SECONDS = 60 * 60 * 24 * 30;
+// Cloudflare Workers Web Crypto supports at most 100,000 PBKDF2 iterations.
+const PASSWORD_ITERATIONS = 100_000;
 
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -119,7 +121,7 @@ export async function handleGoogleAuth(request: Request, env: Env, pathname: str
         const randomPassword = base64url(crypto.getRandomValues(new Uint8Array(48)));
         const key = await crypto.subtle.importKey("raw", encoder.encode(randomPassword), "PBKDF2", false, ["deriveBits"]);
         const bits = await crypto.subtle.deriveBits(
-          { name: "PBKDF2", hash: "SHA-256", salt, iterations: 310000 }, key, 256
+          { name: "PBKDF2", hash: "SHA-256", salt, iterations: PASSWORD_ITERATIONS }, key, 256
         );
         const toB64 = (bytes: Uint8Array) => {
           let binary = "";
@@ -129,7 +131,7 @@ export async function handleGoogleAuth(request: Request, env: Env, pathname: str
         const id = crypto.randomUUID();
         await env.DB.prepare(
           "INSERT INTO users (id, email, password_hash, password_salt, password_iterations, role, created_at, google_sub) VALUES (?, ?, ?, ?, ?, 'user', ?, ?)"
-        ).bind(id, email, toB64(new Uint8Array(bits)), toB64(salt), 310000, Math.floor(Date.now() / 1000), profile.sub).run();
+        ).bind(id, email, toB64(new Uint8Array(bits)), toB64(salt), PASSWORD_ITERATIONS, Math.floor(Date.now() / 1000), profile.sub).run();
         user = { id, email, role: "user" };
       }
 
