@@ -5,6 +5,7 @@ import { handleGoogleAuth } from "./auth/google";
 import { websiteResponse } from "./site";
 import { handleUserProviderKeys } from "./providers/user-keys";
 import { handleRouter } from "./providers/router";
+import { handleAgentRun } from "./agents/run";
 
 export interface Env {
   APP_ENV: string;
@@ -42,6 +43,9 @@ export default {
       const authResponse = await handleAuth(request, env, url.pathname);
       if (authResponse) return authResponse;
     }
+
+    const agentRunResponse = await handleAgentRun(request, env, url.pathname);
+    if (agentRunResponse) return agentRunResponse;
 
     const routerResponse = await handleRouter(request, env, url.pathname);
     if (routerResponse) return routerResponse;
