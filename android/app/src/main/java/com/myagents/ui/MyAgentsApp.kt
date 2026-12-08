@@ -1162,7 +1162,7 @@ fun MyAgentsApp(){
     Text(if(exporting)s("جارٍ التصدير...","EXPORTING...") else s("تصدير PDF","EXPORT PDF"))
    }
   }
-  if(reports.firstOrNull()?.optBoolean("pdfAvailable")==true){
+  if(reports.firstOrNull()?.optInt("pdfAvailable")==1){
    OutlinedButton(
     onClick={
      scope.launch{
