@@ -4,6 +4,7 @@ import { handlePasscodes } from "./auth/passcodes";
 import { handleGoogleAuth } from "./auth/google";
 import { websiteResponse } from "./site";
 import { handleUserProviderKeys } from "./providers/user-keys";
+import { handleRouter } from "./providers/router";
 
 export interface Env {
   APP_ENV: string;
@@ -42,6 +43,9 @@ export default {
       if (authResponse) return authResponse;
     }
 
+    const routerResponse = await handleRouter(request, env, url.pathname);
+    if (routerResponse) return routerResponse;
+
     if (url.pathname.startsWith("/v1/providers/keys")) {
       const keyResponse = await handleUserProviderKeys(request, env, url.pathname);
       if (keyResponse) return keyResponse;
@@ -56,15 +60,15 @@ export default {
       if (!user) return json({ error: "Authentication required" }, 401);
       if (!env.DB) return json({ error: "Database is not configured" }, 503);
       const rows = await env.DB.prepare(
-        "SELECT provider FROM user_provider_keys WHERE user_id = ?"
+        "SELECT provider FROM user_integrations WHERE user_id = ?"
       ).bind(user.id).all<{ provider: string }>();
       const configured = new Set((rows.results || []).map((row) => row.provider));
       return json({
-        providers: {
-          openai: configured.has("openai"),
-          gemini: configured.has("gemini"),
-          groq: configured.has("groq")
-        }
+        providers: Object.fromEntries([
+          "openai", "gemini", "groq", "github", "cloudflare", "huggingface",
+          "telegram", "discord", "slack", "notion", "supabase", "firebase",
+          "tavily", "resend"
+        ].map((provider) => [provider, configured.has(provider)]))
       });
     }
 
