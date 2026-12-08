@@ -65,8 +65,9 @@ function validatePlan(value: unknown): PlanStep[] {
     sizes.set(step.parallelGroup, (sizes.get(step.parallelGroup) || 0) + 1);
     if (order[order.length - 1] !== step.parallelGroup) order.push(step.parallelGroup);
   }
-  if (order.some((group, index) => index > 0 && group <= order[index - 1])) {
-    throw new Error("planner_parallel_groups_must_be_ordered");
+  if (order.length && order[0] !== 0) throw new Error("planner_parallel_groups_must_start_at_zero");
+  if (order.some((group, index) => index > 0 && group !== order[index - 1] + 1)) {
+    throw new Error("planner_parallel_groups_must_be_contiguous");
   }
   if ([...sizes.values()].some((size) => size > 2)) throw new Error("planner_parallel_limit_exceeded");
   return parsed;
