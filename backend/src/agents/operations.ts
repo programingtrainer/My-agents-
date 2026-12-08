@@ -8,6 +8,61 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
 
 type StaleTask = { id: string; user_id: string; status: string; updated_at: string };
 
+function pdfEscape(value: string): string {
+  return value.replace(/[^\x20-\x7E]/g, "?").replace(/[\\()]/g, "\\$&");
+}
+
+function buildHourlyPdfBase64(report: {
+  periodStart: string; periodEnd: string; generatedAt: string;
+  tasksUpdated: number; completed: number; failed: number;
+  activeAtGeneration: number; stalledAtGeneration: number;
+}): string {
+  const lines = [
+    "MY AGENTS - HOURLY OPERATIONS REPORT",
+    "Period: " + report.periodStart + " to " + report.periodEnd,
+    "Generated: " + report.generatedAt,
+    "",
+    "TASK ACTIVITY",
+    "Tasks updated: " + report.tasksUpdated,
+    "Completed: " + report.completed,
+    "Failed: " + report.failed,
+    "Active at generation: " + report.activeAtGeneration,
+    "Stalled for over 45 minutes: " + report.stalledAtGeneration,
+    "",
+    "This is an automated operational snapshot. A stalled task is flagged for review;",
+    "the monitor does not terminate a running workflow."
+  ];
+  const commands = ["BT", "/F1 16 Tf", "50 790 Td", "(" + pdfEscape(lines[0]) + ") Tj", "/F1 10 Tf"];
+  for (const line of lines.slice(1)) {
+    commands.push("0 -22 Td");
+    commands.push("(" + pdfEscape(line) + ") Tj");
+  }
+  commands.push("ET");
+  const stream = commands.join("\n") + "\n";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    "<< /Length " + stream.length + " >>\nstream\n" + stream + "endstream"
+  ];
+  let document = "%PDF-1.4\n";
+  const offsets = [0];
+  for (let index = 0; index < objects.length; index++) {
+    offsets.push(document.length);
+    document += (index + 1) + " 0 obj\n" + objects[index] + "\nendobj\n";
+  }
+  const xrefOffset = document.length;
+  document += "xref\n0 " + (objects.length + 1) + "\n";
+  document += "0000000000 65535 f \n";
+  for (const offset of offsets.slice(1)) {
+    document += String(offset).padStart(10, "0") + " 00000 n \n";
+  }
+  document += "trailer\n<< /Size " + (objects.length + 1) + " /Root 1 0 R >>\n";
+  document += "startxref\n" + xrefOffset + "\n%%EOF";
+  return btoa(document);
+}
+
 export async function runScheduledOperations(env: Env, scheduledAt: number, makeHourlyReport: boolean): Promise<void> {
   if (!env.DB) throw new Error("operations_database_unavailable");
   const now = new Date(scheduledAt);
@@ -77,29 +132,51 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
       stalledAtGeneration: Number(staleCount?.count || 0),
       source: "scheduled_d1_snapshot"
     };
+    const pdfBase64 = buildHourlyPdfBase64(report);
     await env.DB.prepare(
-      "INSERT OR IGNORE INTO agent_operations_reports (id, user_id, period_start, period_end, report_json, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+      "INSERT INTO agent_operations_reports (id, user_id, period_start, period_end, report_json, pdf_base64, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT(user_id, period_start) DO UPDATE SET pdf_base64 = COALESCE(agent_operations_reports.pdf_base64, excluded.pdf_base64)"
     ).bind(
       "hourly-" + row.user_id + "-" + periodStart,
       row.user_id,
       periodStart,
       periodEnd,
       JSON.stringify(report),
+      pdfBase64,
       nowIso
     ).run();
   }
 }
 
 export async function handleAgentOperations(request: Request, env: Env, pathname: string): Promise<Response | null> {
-  if (pathname !== "/v1/operations/reports") return null;
+  const downloadLatestPdf = pathname === "/v1/operations/reports/latest.pdf";
+  if (pathname !== "/v1/operations/reports" && !downloadLatestPdf) return null;
   if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
   if (!env.DB) return json({ error: "Operations storage is not configured" }, 503);
   const user = await requireUser(request, env);
   if (!user) return json({ error: "Authentication required" }, 401);
 
+  if (downloadLatestPdf) {
+    const latest = await env.DB.prepare(
+      "SELECT pdf_base64 FROM agent_operations_reports WHERE user_id = ? AND pdf_base64 IS NOT NULL ORDER BY period_start DESC LIMIT 1"
+    ).bind(user.id).first<{ pdf_base64: string }>();
+    if (!latest?.pdf_base64) return json({ error: "No scheduled PDF report is available yet" }, 404);
+    const binary = atob(latest.pdf_base64);
+    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    return new Response(bytes, {
+      headers: {
+        "content-type": "application/pdf",
+        "content-disposition": 'attachment; filename="my-agents-hourly-report.pdf"',
+        "cache-control": "no-store",
+        "x-content-type-options": "nosniff"
+      }
+    });
+  }
+
   const [reports, events] = await Promise.all([
     env.DB.prepare(
-      "SELECT id, period_start AS periodStart, period_end AS periodEnd, report_json AS reportJson, created_at AS createdAt " +
+      "SELECT id, period_start AS periodStart, period_end AS periodEnd, report_json AS reportJson, " +
+      "CASE WHEN pdf_base64 IS NOT NULL THEN 1 ELSE 0 END AS pdfAvailable, created_at AS createdAt " +
       "FROM agent_operations_reports WHERE user_id = ? ORDER BY period_start DESC LIMIT 24"
     ).bind(user.id).all(),
     env.DB.prepare(

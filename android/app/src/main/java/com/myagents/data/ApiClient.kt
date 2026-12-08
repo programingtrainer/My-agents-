@@ -58,4 +58,31 @@ object ApiClient {
             connection.disconnect()
         }
     }
+    suspend fun downloadBytes(path: String, token: String? = null): ByteArray = withContext(Dispatchers.IO) {
+        if (baseUrl.contains("YOUR-WORKER", ignoreCase = true)) {
+            throw ApiException("Backend URL is not configured yet. Set API_BASE_URL in your Gradle properties.")
+        }
+        val connection = (URL(baseUrl + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 15_000
+            readTimeout = 120_000
+            setRequestProperty("Accept", "application/pdf, application/octet-stream")
+            token?.let { setRequestProperty("Authorization", "Bearer $it") }
+        }
+        try {
+            val status = connection.responseCode
+            if (status !in 200..299) {
+                val responseText = connection.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+                val response = runCatching { JSONObject(responseText) }.getOrDefault(JSONObject())
+                val message = response.optString("message").takeIf { it.isNotBlank() }
+                    ?: response.optString("error").takeIf { it.isNotBlank() }
+                    ?: "Download failed ($status)"
+                throw ApiException(message)
+            }
+            connection.inputStream.use { it.readBytes() }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
 }

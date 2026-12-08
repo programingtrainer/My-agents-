@@ -1081,14 +1081,23 @@ fun MyAgentsApp(){
  var exporting by remember{mutableStateOf(false)}
  var message by remember{mutableStateOf<String?>(null)}
  var pdfText by remember{mutableStateOf("")}
+ var pendingServerPdf by remember{mutableStateOf<ByteArray?>(null)}
  val savePdf=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){uri->
+  val serverPdf=pendingServerPdf
+  pendingServerPdf=null
   if(uri!=null){
    scope.launch{
     exporting=true
     try{
-     val pdf=buildOperationsPdf(pdfText)
-     context.contentResolver.openOutputStream(uri)?.use{pdf.writeTo(it)}?:throw IllegalStateException("Could not open destination")
-     pdf.close()
+     context.contentResolver.openOutputStream(uri)?.use{output->
+      if(serverPdf!=null){
+       output.write(serverPdf)
+      }else{
+       val pdf=buildOperationsPdf(pdfText)
+       pdf.writeTo(output)
+       pdf.close()
+      }
+     }?:throw IllegalStateException("Could not open destination")
      message=s("تم حفظ تقرير PDF بنجاح.","PDF report saved successfully.")
     }catch(e:Exception){message=e.message?:s("تعذر إنشاء ملف PDF","Could not create PDF")}
     finally{exporting=false}
@@ -1112,7 +1121,7 @@ fun MyAgentsApp(){
   PageHeader(s("مركز التقارير والمراقبة","OPERATIONS & REPORTS"),back)
   Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF10243A)),shape=RoundedCornerShape(18.dp)){
    Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
-    Text("SARAH  /  OPERATIONS DESK",color=cyan,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelSmall)
+    Text("MY AGENTS  /  OPERATIONS DESK",color=cyan,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelSmall)
     Text(s("ملخصات تشغيل دورية","Scheduled operations snapshots"),color=Color.White,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge)
     Text(s("يرصد النظام المهام التي لم تسجل تقدمًا لأكثر من 45 دقيقة، وينشئ ملخصًا لكل ساعة مكتملة. التنبيه لا يوقف المهمة تلقائيًا.","The monitor flags tasks with no progress for over 45 minutes and stores a snapshot for each completed hour. It does not automatically terminate a running task."),color=muted,style=MaterialTheme.typography.bodySmall)
    }
@@ -1151,6 +1160,26 @@ fun MyAgentsApp(){
     savePdf.launch("my-agents-operations-report.pdf")
    },enabled=!loading&&!exporting&&(reports.isNotEmpty()||events.isNotEmpty()),modifier=Modifier.weight(1f)){
     Text(if(exporting)s("جارٍ التصدير...","EXPORTING...") else s("تصدير PDF","EXPORT PDF"))
+   }
+  }
+  if(reports.any{it.optInt("pdfAvailable")==1}){
+   OutlinedButton(
+    onClick={
+     scope.launch{
+      exporting=true
+      try{
+       pendingServerPdf=ApiClient.downloadBytes("/v1/operations/reports/latest.pdf",token)
+       savePdf.launch("my-agents-hourly-operations-report.pdf")
+      }catch(e:Exception){
+       pendingServerPdf=null
+       message=e.message?:s("تعذر تحميل التقرير المجدول","Could not download scheduled report")
+      }finally{exporting=false}
+     }
+    },
+    enabled=!loading&&!exporting,
+    modifier=Modifier.fillMaxWidth()
+   ){
+    Text(s("تحميل تقرير الساعة PDF","DOWNLOAD SCHEDULED HOURLY PDF"))
    }
   }
   if(message!=null)Text(message!!,color=if(message!!.contains("success")||message!!.contains("نجاح"))green else Color(0xFFFFC46B),style=MaterialTheme.typography.bodySmall)
