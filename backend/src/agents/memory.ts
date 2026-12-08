@@ -139,3 +139,19 @@ export async function handleAgentMemory(request: Request, env: Env, pathname: st
   }
   return json({ error: "Not found" }, 404);
 }
+
+
+export async function retrieveAgentLessons(env: Env, userId: string): Promise<string> {
+  if (!env.DB) return "";
+  try {
+    const rows = await env.DB.prepare(
+      "SELECT lesson, sentiment, created_at FROM agent_lessons WHERE user_id = ? ORDER BY created_at DESC LIMIT 8"
+    ).bind(userId).all<{ lesson: string; sentiment: string; created_at: string }>();
+    return (rows.results || []).map((row, index) =>
+      (index + 1) + ". [" + row.sentiment + "; " + row.created_at.slice(0, 10) + "] " + row.lesson.slice(0, 500)
+    ).join("\n");
+  } catch (error) {
+    console.warn("Agent learning context unavailable", error instanceof Error ? error.message : "unknown_error");
+    return "";
+  }
+}
