@@ -71,7 +71,7 @@ export async function handleAgentGroups(request: Request, env: Env, pathname: st
 
   if (request.method === "GET") {
     const rows = await env.DB.prepare(
-      "SELECT id, group_id, role, agent_id, content, created_at FROM agent_group_messages WHERE user_id = ? AND group_id = ? ORDER BY created_at DESC LIMIT 40"
+      "SELECT id, group_id, role, agent_id AS agentId, content, created_at FROM agent_group_messages WHERE user_id = ? AND group_id = ? ORDER BY created_at DESC LIMIT 40"
     ).bind(user.id, groupId).all<GroupMessage>();
     return json({ groupId, messages: (rows.results || []).reverse() });
   }
