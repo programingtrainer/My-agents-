@@ -164,6 +164,8 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
       const synthesisPrompt = [
         "You are Sayed, chief coordinator of MY AGENTS.",
         "Synthesize the specialist outputs into one accurate response to the user's original task.",
+        "Before writing, perform a quality review: check every major requirement, compare specialist outputs for contradictions, identify unsupported claims, and verify that the answer actually addresses the task.",
+        "Correct obvious reasoning or consistency errors in the synthesis. If evidence is missing, say so instead of guessing.",
         "Separate confirmed findings from assumptions and unresolved items.",
         "Do not claim tools, external actions, tests, or deployments happened unless the specialist outputs contain verifiable evidence.",
         "Mention any limitations or missing information clearly.",
@@ -179,7 +181,7 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
       const result = synthesized.data.result;
       await updateTask(env, taskId, user.id, "completed", {
         result,
-        review: JSON.stringify({ delegatedAgents: stepResults.map((item) => item.agentId), stepCount: stepResults.length, requiresUserRating: true })
+        review: JSON.stringify({ delegatedAgents: stepResults.map((item) => item.agentId), stepCount: stepResults.length, coordinatorQualityReview: true, reviewScope: ["task coverage", "contradictions", "unsupported claims", "uncertainty"], requiresUserRating: true })
       });
       return json({
         ok: true, taskId, status: "completed", title, plan,
