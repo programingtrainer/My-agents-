@@ -147,38 +147,79 @@ fun MyAgentsApp(){
 @Composable private fun Dashboard(agents:List<Agent>,integrations:()->Unit,router:()->Unit,directory:()->Unit,openAgent:(Agent)->Unit,logout:()->Unit){
  val sayed=agents.find{it.id=="chief_sayed"}
  val sarah=agents.find{it.id=="secretary_sarah"}
- Column(Modifier.fillMaxSize()){
-  Text(s("مساحة العمل","YOUR WORKSPACE"),color=muted,style=MaterialTheme.typography.labelLarge)
-  Spacer(Modifier.height(10.dp))
-  Row(horizontalArrangement=Arrangement.spacedBy(9.dp)){
-   ActionTile(s("مركز المفاتيح","API CENTER"),s("إدارة الاتصالات","Manage connections"),Modifier.weight(1f),integrations)
-   ActionTile(s("الراوتر","AI ROUTER"),s("اختيار العقل","Choose AI brain"),Modifier.weight(1f),router)
-  }
-  Spacer(Modifier.height(10.dp))
-  Card(colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(20.dp),elevation=CardDefaults.cardElevation(defaultElevation=5.dp)){
-   Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
-    Text(s("شبكة الوكلاء","AGENT NETWORK"),color=cyan,style=MaterialTheme.typography.labelLarge)
-    Text(agents.size.toString(),color=Color.White,style=MaterialTheme.typography.displaySmall,fontWeight=FontWeight.Bold)
-    Text(s("وكيل متاح في شبكتك","agents in your network"),color=muted)
-    Button(directory,Modifier.fillMaxWidth().height(48.dp),shape=RoundedCornerShape(13.dp)){Text(s("عرض كل الإيجينتات","OPEN ALL AGENTS"))}
+ Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+   Column(verticalArrangement=Arrangement.spacedBy(3.dp)){
+    Text(s("MY AGENTS  /  مركز القيادة","MY AGENTS  /  COMMAND"),color=cyan,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
+    Text(s("مساحة القيادة","Command workspace"),color=Color.White,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.ExtraBold)
+   }
+   Surface(color=Color(0xFF12352F),shape=RoundedCornerShape(50),border=androidx.compose.foundation.BorderStroke(1.dp,Color(0xFF286B5A))){
+    Row(Modifier.padding(horizontal=11.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+     Box(Modifier.size(7.dp).background(green,RoundedCornerShape(50)))
+     Text(s("النظام متصل","SYSTEM ONLINE"),color=green,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+    }
    }
   }
-  Spacer(Modifier.height(13.dp))
-  Text(s("فريق القيادة","LEADERSHIP TEAM"),color=cyan,style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.Bold)
-  Spacer(Modifier.height(8.dp))
+  Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF10243A)),shape=RoundedCornerShape(24.dp),elevation=CardDefaults.cardElevation(defaultElevation=7.dp)){
+   Box(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF153A57),Color(0xFF101D35),Color(0xFF211D43)))).padding(18.dp)){
+    Column(verticalArrangement=Arrangement.spacedBy(11.dp)){
+     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+      Surface(color=Color(0xFF0A1727),shape=RoundedCornerShape(14.dp),border=androidx.compose.foundation.BorderStroke(1.dp,cyan.copy(alpha=.45f))){
+       Text("MA",Modifier.padding(horizontal=13.dp,vertical=10.dp),color=cyan,fontWeight=FontWeight.Black,style=MaterialTheme.typography.titleLarge)
+      }
+      Column{
+       Text(s("شبكة الوكلاء الذكية","INTELLIGENT AGENT NETWORK"),color=cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+       Text(s("مركز عملياتك في مكان واحد","Your operations. One command center."),color=Color.White,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleMedium)
+      }
+     }
+     Text(s("تابع فريقك، اختر مزوّد الذكاء الاصطناعي، وابدأ تنفيذ مهامك من واجهة واحدة.","Manage your agents, choose an AI provider, and run your work from one place."),color=Color(0xFFC1D1E3),style=MaterialTheme.typography.bodySmall)
+     Row(horizontalArrangement=Arrangement.spacedBy(9.dp)){
+      Surface(color=Color(0xFF0B1B2B).copy(alpha=.8f),shape=RoundedCornerShape(13.dp),modifier=Modifier.weight(1f)){
+       Column(Modifier.padding(11.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
+        Text(agents.size.toString(),color=Color.White,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+        Text(s("إيجينت في الشبكة","AGENTS IN NETWORK"),color=muted,style=MaterialTheme.typography.labelSmall)
+       }
+      }
+      Surface(color=Color(0xFF0B1B2B).copy(alpha=.8f),shape=RoundedCornerShape(13.dp),modifier=Modifier.weight(1f)){
+       Column(Modifier.padding(11.dp),verticalArrangement=Arrangement.spacedBy(2.dp)){
+        Text(if(sayed!=null&&sarah!=null)"02" else "—",color=Color.White,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+        Text(s("قيادة رئيسية","LEADERSHIP"),color=muted,style=MaterialTheme.typography.labelSmall)
+       }
+      }
+     }
+    }
+   }
+  }
+  Row(horizontalArrangement=Arrangement.spacedBy(9.dp)){
+   ActionTile(s("مركز API","API CENTER"),s("المفاتيح والاتصالات","Keys & integrations"),Modifier.weight(1f),integrations)
+   ActionTile(s("راوتر الذكاء","AI ROUTER"),s("اختيار المزوّد","Choose provider"),Modifier.weight(1f),router)
+  }
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+   Text(s("فريق القيادة","LEADERSHIP TEAM"),color=Color.White,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+   TextButton(directory){Text(s("كل الوكلاء ←","ALL AGENTS →"),color=cyan,style=MaterialTheme.typography.labelMedium)}
+  }
   Row(horizontalArrangement=Arrangement.spacedBy(9.dp)){
    LeaderCard(s("سيد","SAYED"),s("الوكيل الرئيسي","Chief Agent"),Modifier.weight(1f)){if(sayed!=null)openAgent(sayed)}
    LeaderCard(s("سارة","SARAH"),s("الأمانة والتنظيم","Secretariat"),Modifier.weight(1f)){if(sarah!=null)openAgent(sarah)}
   }
-  Spacer(Modifier.height(13.dp))
-  Text(s("مراكز القيادة","COMMAND CENTERS"),color=cyan,style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.Bold)
-  Spacer(Modifier.height(8.dp))
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+   Text(s("مراكز القيادة","COMMAND CENTERS"),color=Color.White,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+   Text(agents.size.toString()+" "+s("وكيل","AGENTS"),color=muted,style=MaterialTheme.typography.labelSmall)
+  }
   LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
    items(listOf(
-    s("مركز المجموعات","GROUP CENTER") to s("تصفح الوكلاء حسب تخصصاتهم","Browse agents by specialty"),
-    s("العمليات الخاصة","SPECIAL OPERATIONS") to s("الدفاع والاختبارات المصرح بها","Defense and authorized testing"),
-    s("مركز الابتكار","INNOVATION CENTER") to s("البحث والأفكار والتخطيط","Research, ideas and planning")
-   )){(title,desc)->Card(Modifier.fillMaxWidth().clickable(onClick=directory),colors=CardDefaults.cardColors(containerColor=panel2),shape=RoundedCornerShape(14.dp)){Column(Modifier.padding(14.dp)){Text(title,color=Color.White,fontWeight=FontWeight.SemiBold);Text(desc,color=muted,style=MaterialTheme.typography.bodySmall)}}}
+    Triple("01",s("مركز المجموعات","GROUP CENTER"),s("الوكلاء مصنفون حسب التخصص","Agents organized by specialty")),
+    Triple("02",s("العمليات الخاصة","SPECIAL OPERATIONS"),s("الدفاع والاختبارات المصرح بها","Defense and authorized testing")),
+    Triple("03",s("مركز الابتكار","INNOVATION CENTER"),s("الأبحاث والأفكار والتخطيط","Research, ideas and planning"))
+   )){(number,title,desc)->
+    Card(Modifier.fillMaxWidth().clickable(onClick=directory),colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(16.dp),elevation=CardDefaults.cardElevation(defaultElevation=2.dp)){
+     Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+      Surface(color=Color(0xFF1B3851),shape=RoundedCornerShape(11.dp)){Text(number,Modifier.padding(horizontal=11.dp,vertical=9.dp),color=cyan,fontWeight=FontWeight.Bold)}
+      Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){Text(title,color=Color.White,fontWeight=FontWeight.SemiBold);Text(desc,color=muted,style=MaterialTheme.typography.bodySmall)}
+      Text("›",color=cyan,style=MaterialTheme.typography.headlineSmall)
+     }
+    }
+   }
   }
   TextButton(logout,Modifier.align(Alignment.End)){Text(s("تسجيل الخروج","SIGN OUT"),color=muted)}
  }
