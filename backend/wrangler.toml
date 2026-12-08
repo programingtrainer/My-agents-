@@ -18,3 +18,9 @@ migrations_dir = "migrations"
 APP_ENV = "production"
 GOOGLE_CLIENT_ID = "1092336954349-susbg707ra8jqnefce0g8qnkfag46ush.apps.googleusercontent.com"
 GOOGLE_REDIRECT_URI = "https://my-agents.rivosurveys.workers.dev/v1/auth/google/callback"
+
+# Preview deployments use isolated settings and intentionally do not bind to
+# the production D1 database.
+[previews.vars]
+APP_ENV = "preview"
+GOOGLE_CLIENT_ID = "1092336954349-susbg707ra8jqnefce0g8qnkfag46ush.apps.googleusercontent.com"
