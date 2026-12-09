@@ -382,6 +382,9 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       let toolResult: Record<string, unknown>;
       try {
         if (requested.tool === "operations_read") {
+          if (agent.id !== "secretary_sarah") throw new Error("tool_not_granted");
+          toolResult = await executeOperationsRead(env, userId);
+        } else if (requested.tool === "web_search") {
           toolResult = await executeWebSearch(env, userId, requested.arguments.query);
         } else if (requested.tool === "github_read") {
           toolResult = await executeGitHubRead(env, userId, requested.arguments);
