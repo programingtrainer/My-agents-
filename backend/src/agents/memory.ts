@@ -1,35 +1,18 @@
 import type { Env } from "../index";
 import { requireUser } from "../auth/routes";
 import { AGENTS, getAgent } from "./registry";
+import { rankAgentLessonRows, rankAgentMemoryRows, type MemoryCandidate } from "./memory-ranking";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
 
-type MemoryRow = {
-  id: string;
+type MemoryRow = MemoryCandidate & {
   scope_type: "agent" | "group";
   scope_id: string;
-  title: string;
-  content: string;
-  tags: string;
-  importance: number;
   created_at: string;
-  updated_at: string;
+  last_used_at: string | null;
 };
-
-const STOP_WORDS = new Set([
-  "the", "and", "for", "with", "from", "that", "this", "have", "your", "you", "are",
-  "was", "were", "will", "would", "could", "should", "about", "into", "when", "what",
-  "where", "which", "then", "than", "also", "just", "على", "من", "في", "عن", "الى",
-  "إلى", "ده", "دي", "دا", "هو", "هي", "كان", "مع", "كل", "بعد", "قبل", "ايه",
-  "إيه", "ازاي", "كيف", "هذا", "هذه", "ذلك", "التي", "الذي", "هناك", "انا", "أنا"
-]);
-
-function terms(value: string): Set<string> {
-  return new Set((value.toLocaleLowerCase().match(/[\p{L}\p{N}_-]{3,}/gu) || [])
-    .filter((word) => !STOP_WORDS.has(word)).slice(0, 100));
-}
 
 function scopeAllowed(scopeType: string, scopeId: string): boolean {
   if (scopeType === "agent") {
@@ -49,18 +32,9 @@ export async function retrieveAgentMemory(
   if (!env.DB) return "";
   try {
     const rows = await env.DB.prepare(
-      "SELECT id, scope_type, scope_id, title, content, tags, importance, created_at, updated_at FROM agent_memories WHERE user_id = ? AND ((scope_type = 'agent' AND scope_id = ?) OR (scope_type = 'group' AND scope_id = ?)) ORDER BY importance DESC, updated_at DESC LIMIT 100"
+      "SELECT id, scope_type, scope_id, title, content, tags, importance, created_at, updated_at, last_used_at FROM agent_memories WHERE user_id = ? AND ((scope_type = 'agent' AND scope_id = ?) OR (scope_type = 'group' AND scope_id = ?)) ORDER BY importance DESC, updated_at DESC LIMIT 200"
     ).bind(userId, agentId, groupId).all<MemoryRow>();
-    const queryTerms = terms(prompt);
-    const ranked = (rows.results || []).map((row) => {
-      const memoryTerms = terms(row.title + " " + row.content + " " + row.tags);
-      let overlap = 0;
-      for (const word of queryTerms) if (memoryTerms.has(word)) overlap++;
-      const pinned = row.importance >= 4 ? 1 : 0;
-      return { row, score: overlap * 3 + row.importance * 0.35 + pinned };
-    }).filter((item) => item.score >= 1.4)
-      .sort((a, b) => b.score - a.score || b.row.updated_at.localeCompare(a.row.updated_at))
-      .slice(0, 5);
+    const ranked = rankAgentMemoryRows(rows.results || [], prompt);
     if (!ranked.length) return "";
     const ids = ranked.map((item) => item.row.id);
     const placeholders = ids.map(() => "?").join(",");
@@ -107,6 +81,30 @@ export async function handleAgentMemory(request: Request, env: Env, pathname: st
     return json({ memories: rows.results || [] });
   }
 
+  if (pathname === "/v1/memory/lessons" && request.method === "GET") {
+    const url = new URL(request.url);
+    const agentId = url.searchParams.get("agentId") || "";
+    const groupId = url.searchParams.get("groupId") || "";
+    if (agentId && !getAgent(agentId)) return json({ error: "Unknown agent" }, 404);
+    if (groupId && !AGENTS.some((agent) => agent.group === groupId)) return json({ error: "Unknown group" }, 404);
+    let query = "SELECT id, scope_type AS scopeType, scope_id AS scopeId, lesson, sentiment, tags, confidence, created_at AS createdAt, source_task_id AS sourceTaskId FROM agent_lessons WHERE user_id = ?";
+    const params: string[] = [user.id];
+    if (agentId && groupId) {
+      query = "SELECT id, scope_type AS scopeType, scope_id AS scopeId, lesson, sentiment, tags, confidence, created_at AS createdAt, source_task_id AS sourceTaskId FROM agent_lessons WHERE user_id = ? AND (scope_type = 'user' OR (scope_type = 'agent' AND scope_id = ?) OR (scope_type = 'group' AND scope_id = ?))";
+      params.push(agentId, groupId);
+    } else if (agentId) {
+      const agent = getAgent(agentId);
+      query = "SELECT id, scope_type AS scopeType, scope_id AS scopeId, lesson, sentiment, tags, confidence, created_at AS createdAt, source_task_id AS sourceTaskId FROM agent_lessons WHERE user_id = ? AND (scope_type = 'user' OR (scope_type = 'agent' AND scope_id = ?) OR (scope_type = 'group' AND scope_id = ?))";
+      params.push(agentId, agent!.group);
+    } else if (groupId) {
+      query = "SELECT id, scope_type AS scopeType, scope_id AS scopeId, lesson, sentiment, tags, confidence, created_at AS createdAt, source_task_id AS sourceTaskId FROM agent_lessons WHERE user_id = ? AND (scope_type = 'user' OR (scope_type = 'group' AND scope_id = ?))";
+      params.push(groupId);
+    }
+    query += " ORDER BY created_at DESC LIMIT 50";
+    const rows = await env.DB.prepare(query).bind(...params).all();
+    return json({ lessons: rows.results || [] });
+  }
+
   if (pathname === "/v1/memory" && request.method === "POST") {
     let body: Record<string, unknown>;
     try { body = await request.json() as Record<string, unknown>; }
@@ -141,14 +139,41 @@ export async function handleAgentMemory(request: Request, env: Env, pathname: st
 }
 
 
-export async function retrieveAgentLessons(env: Env, userId: string): Promise<string> {
+export async function retrieveAgentLessons(
+  env: Env,
+  userId: string,
+  agentId = "",
+  groupId = "",
+  prompt = ""
+): Promise<string> {
   if (!env.DB) return "";
   try {
-    const rows = await env.DB.prepare(
-      "SELECT lesson, sentiment, created_at FROM agent_lessons WHERE user_id = ? ORDER BY created_at DESC LIMIT 8"
-    ).bind(userId).all<{ lesson: string; sentiment: string; created_at: string }>();
-    return (rows.results || []).map((row, index) =>
-      (index + 1) + ". [" + row.sentiment + "; " + row.created_at.slice(0, 10) + "] " + row.lesson.slice(0, 500)
+    let sql = "SELECT id, scope_type, scope_id, lesson, sentiment, created_at, tags, confidence FROM agent_lessons WHERE user_id = ? AND scope_type = 'user'";
+    const params: string[] = [userId];
+    if (agentId && groupId) {
+      sql = "SELECT id, scope_type, scope_id, lesson, sentiment, created_at, tags, confidence FROM agent_lessons WHERE user_id = ? AND (scope_type = 'user' OR (scope_type = 'agent' AND scope_id = ?) OR (scope_type = 'group' AND scope_id = ?))";
+      params.push(agentId, groupId);
+    } else if (agentId) {
+      sql = "SELECT id, scope_type, scope_id, lesson, sentiment, created_at, tags, confidence FROM agent_lessons WHERE user_id = ? AND (scope_type = 'user' OR (scope_type = 'agent' AND scope_id = ?))";
+      params.push(agentId);
+    } else if (groupId) {
+      sql = "SELECT id, scope_type, scope_id, lesson, sentiment, created_at, tags, confidence FROM agent_lessons WHERE user_id = ? AND (scope_type = 'user' OR (scope_type = 'group' AND scope_id = ?))";
+      params.push(groupId);
+    }
+    const rows = await env.DB.prepare(sql + " ORDER BY created_at DESC LIMIT 100").bind(...params).all<{
+      id: string; scope_type: string; scope_id: string; lesson: string; sentiment: string;
+      created_at: string; tags: string; confidence: number;
+    }>();
+    const ranked = rankAgentLessonRows(rows.results || [], prompt);
+    if (!ranked.length) return "";
+    const ids = ranked.map((item) => item.row.id);
+    const placeholders = ids.map(() => "?").join(",");
+    await env.DB.prepare(
+      "UPDATE agent_lessons SET last_used_at = ? WHERE user_id = ? AND id IN (" + placeholders + ")"
+    ).bind(new Date().toISOString(), userId, ...ids).run();
+    return ranked.map(({ row }, index) =>
+      (index + 1) + ". [" + row.scope_type + ":" + row.scope_id + "; " + row.sentiment + "; confidence " + row.confidence.toFixed(2) + "] "
+      + row.lesson.slice(0, 500)
     ).join("\n");
   } catch (error) {
     console.warn("Agent learning context unavailable", error instanceof Error ? error.message : "unknown_error");

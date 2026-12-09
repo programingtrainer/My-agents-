@@ -500,6 +500,7 @@ fun MyAgentsApp(){
 @Composable private fun AgentMemoryScreen(token:String,agents:List<Agent>,back:()->Unit){
  val scope=rememberCoroutineScope()
  var memories by remember{mutableStateOf<List<JSONObject>>(emptyList())}
+ var lessons by remember{mutableStateOf<List<JSONObject>>(emptyList())}
  var loading by remember{mutableStateOf(true)}
  var busy by remember{mutableStateOf(false)}
  var error by remember{mutableStateOf<String?>(null)}
@@ -517,6 +518,8 @@ fun MyAgentsApp(){
   try{
    val result=ApiClient.request("GET","/v1/memory",token=token).optJSONArray("memories")
    memories=(0 until (result?.length()?:0)).mapNotNull{result?.optJSONObject(it)}
+   val lessonArray=ApiClient.request("GET","/v1/memory/lessons",token=token).optJSONArray("lessons")
+   lessons=(0 until (lessonArray?.length()?:0)).mapNotNull{lessonArray?.optJSONObject(it)}
    error=null
   }catch(e:Exception){error=e.message?:s("تعذر تحميل الذاكرة","Could not load memory")}
   finally{loading=false}
@@ -566,6 +569,19 @@ fun MyAgentsApp(){
      finally{busy=false}
     }},Modifier.fillMaxWidth(),enabled=!busy&&scopeId.isNotBlank()&&content.isNotBlank(),shape=RoundedCornerShape(12.dp)){
      if(busy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Text(s("حفظ الذاكرة","SAVE MEMORY"))
+    }
+   }
+  }
+  if(lessons.isNotEmpty()){
+   Text(s("التعلّم من تقييمات المهام","LEARNING FROM TASK FEEDBACK"),color=Color.White,fontWeight=FontWeight.Bold)
+   lessons.take(4).forEach{lesson->
+    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(13.dp)){
+     Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+      val kind=lesson.optString("scopeType")
+      val scopeLabel=when(kind){"agent"->agents.find{it.id==lesson.optString("scopeId")}?.name?:lesson.optString("scopeId");"group"->lesson.optString("scopeId").replace('_',' ').uppercase();else->s("عام لحسابك","ACCOUNT-WIDE")}
+      Text(scopeLabel+" · "+lesson.optString("sentiment").uppercase(),color=cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+      Text(lesson.optString("lesson"),color=Color(0xFFD5E1EF),style=MaterialTheme.typography.bodySmall)
+     }
     }
    }
   }

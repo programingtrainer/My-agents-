@@ -1,6 +1,7 @@
 import type { Env } from "../index";
 import { requireUser } from "../auth/routes";
 import { AGENTS, getAgent } from "./registry";
+import { buildTaskFeedbackLesson, sanitizeLearningFeedback } from "./learning";
 import { handleAgentRun } from "./run";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
@@ -213,25 +214,46 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
     try { body = await request.json() as Record<string, unknown>; }
     catch { return json({ error: "Invalid JSON body" }, 400); }
     const rating = Number(body.rating);
-    const feedback = typeof body.feedback === "string" ? body.feedback.trim().slice(0, 2000) : "";
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) return json({ error: "Rating must be an integer from 1 to 5" }, 400);
+    const feedback = sanitizeLearningFeedback(body.feedback);
     const task = await env.DB.prepare(
       "SELECT id, status FROM agent_tasks WHERE id = ? AND user_id = ?"
     ).bind(feedbackMatch[1], user.id).first<{ id: string; status: string }>();
     if (!task) return json({ error: "Task not found" }, 404);
+    if (task.status !== "completed" && task.status !== "failed") {
+      return json({ error: "Task feedback is available after the task completes or fails" }, 409);
+    }
     const now = new Date().toISOString();
-    await env.DB.prepare(
-      "INSERT INTO agent_task_feedback (id, task_id, user_id, rating, feedback, created_at) VALUES (?, ?, ?, ?, ?, ?)"
-    ).bind(crypto.randomUUID(), task.id, user.id, rating, feedback, now).run();
-    const sentiment = rating <= 2 ? "improve" : "reinforce";
-    const ratingLesson = rating <= 2
-      ? "The user gave this task a low rating (" + rating + "/5). On future tasks, verify assumptions, check completeness and accuracy, and make uncertainties explicit."
-      : "The user gave this task a positive rating (" + rating + "/5). Preserve the response qualities that worked well, while continuing to verify facts and completeness.";
-    const lesson = [ratingLesson, feedback].filter(Boolean).join(" User feedback: ");
-    await env.DB.prepare(
-      "INSERT INTO agent_lessons (id, user_id, source_task_id, lesson, sentiment, created_at) VALUES (?, ?, ?, ?, ?, ?)"
-    ).bind(crypto.randomUUID(), user.id, task.id, lesson.slice(0, 2400), sentiment, now).run();
-    return json({ ok: true, saved: true, lessonStored: true, sentiment });
+    const lesson = buildTaskFeedbackLesson(rating, feedback);
+    const stepRows = await env.DB.prepare(
+      "SELECT DISTINCT agent_id FROM agent_task_steps WHERE task_id = ? AND user_id = ?"
+    ).bind(task.id, user.id).all<{ agent_id: string }>();
+    const agentIds = [...new Set((stepRows.results || []).map((row) => row.agent_id).filter(Boolean))];
+    const scopes: Array<{ type: "user" | "agent" | "group"; id: string }> = [{ type: "user", id: "*" }];
+    if (agentIds.length === 1) {
+      scopes.push({ type: "agent", id: agentIds[0] });
+    } else {
+      const groupIds = [...new Set(agentIds.map((id) => getAgent(id)?.group).filter((group): group is string => Boolean(group)))];
+      for (const groupId of groupIds) scopes.push({ type: "group", id: groupId });
+    }
+    const statements = [
+      env.DB.prepare(
+        "INSERT INTO agent_task_feedback (id, task_id, user_id, rating, feedback, created_at) VALUES (?, ?, ?, ?, ?, ?) " +
+        "ON CONFLICT(task_id, user_id) DO UPDATE SET rating = excluded.rating, feedback = excluded.feedback, created_at = excluded.created_at"
+      ).bind(crypto.randomUUID(), task.id, user.id, rating, feedback, now)
+    ];
+    for (const scope of scopes) {
+      const scopeLesson = scope.type === "user"
+        ? lesson.lesson
+        : lesson.lesson + " This is an overall task outcome signal for the " + scope.type + " scope, not proof that one contributor caused the rating.";
+      statements.push(env.DB.prepare(
+        "INSERT INTO agent_lessons (id, user_id, source_task_id, lesson, sentiment, created_at, scope_type, scope_id, tags, confidence, last_used_at) " +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL) " +
+        "ON CONFLICT(user_id, source_task_id, scope_type, scope_id) DO UPDATE SET lesson = excluded.lesson, sentiment = excluded.sentiment, created_at = excluded.created_at, tags = excluded.tags, confidence = excluded.confidence, last_used_at = NULL"
+      ).bind(crypto.randomUUID(), user.id, task.id, scopeLesson.slice(0, 2400), lesson.sentiment, now, scope.type, scope.id, lesson.tags, lesson.confidence));
+    }
+    await env.DB.batch(statements);
+    return json({ ok: true, saved: true, lessonStored: true, sentiment: lesson.sentiment, scopesLearned: scopes.length });
   }
 
   const taskMatch = /^\/v1\/tasks\/([a-f0-9-]+)$/.exec(pathname);
