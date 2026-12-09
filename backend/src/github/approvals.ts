@@ -187,7 +187,7 @@ async function sendTelegramMessage(
   chatId: string,
   text: string
 ): Promise<Record<string, unknown>> {
-  if (!/^\d{6,}:[A-Za-z0-9_-]{30,}$/.test(botToken)) throw new Error("telegram_bot_token_invalid");
+  if (!isTelegramBotToken(botToken)) throw new Error("telegram_bot_token_invalid");
   let response: Response;
   try {
     response = await fetch("https://api.telegram.org/bot" + botToken + "/sendMessage", {
