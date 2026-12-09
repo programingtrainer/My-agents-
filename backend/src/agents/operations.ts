@@ -352,7 +352,7 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
   const recoveryLeaseCutoff = new Date(scheduledAt - RECOVERY_LEASE_MS).toISOString();
   const stale = await env.DB.prepare(
     "SELECT id, user_id, status, updated_at, result, plan_json, recovery_attempt_count, recovery_state FROM agent_tasks " +
-    "WHERE ((status IN ('queued','planning','running') AND updated_at < ?) " +
+    "WHERE cancel_state = 'none' AND ((status IN ('queued','planning','running') AND updated_at < ?) " +
     "OR (status = 'failed' AND updated_at < ? AND recovery_attempt_count < ? AND recovery_state IN ('idle','restarted','recovering'))) " +
     "ORDER BY updated_at LIMIT 100"
   ).bind(staleCutoff, recoveryCutoff, MAX_AUTOMATIC_RECOVERIES).all<StaleTask>();
