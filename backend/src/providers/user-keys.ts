@@ -30,7 +30,7 @@ export async function handleUserProviderKeys(
   const user = await requireUser(request, env);
   if (!user) return json({ error: "Authentication required" }, 401);
 
-  const validateMatch = /^\\/v1\\/providers\\/validate\\/([a-z0-9_-]+)$/.exec(pathname);
+  const validateMatch = /^\/v1\/providers\/validate\/([a-z0-9_-]+)$/.exec(pathname);
   if (request.method === "POST" && validateMatch) {
     const provider = validateMatch[1] as ProviderId;
     const supported = new Set<ProviderId>(["openai", "gemini", "groq", "github"]);
