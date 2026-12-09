@@ -3,13 +3,11 @@ import { requireUser } from "../auth/routes";
 import { AGENTS, getAgent } from "./registry";
 import { buildTaskFeedbackLesson, sanitizeLearningFeedback } from "./learning";
 import { handleAgentRun } from "./run";
-import { validateAgentPlan, type AgentPlanStep } from "./planner";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
 
-type PlanStep = AgentPlanStep;
 type TaskRow = {
   id: string; title: string; prompt: string; status: string; plan_json: string | null;
   result: string | null; review_json: string | null; created_at: string; updated_at: string;
