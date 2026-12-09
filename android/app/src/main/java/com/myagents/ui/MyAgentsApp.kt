@@ -60,7 +60,7 @@ private data class AgentGroup(val id:String,val agentCount:Int,val agents:List<P
 private data class GroupMessage(val id:String,val role:String,val agentId:String?,val content:String)
 private data class ChatMessage(val id:String,val role:String,val content:String,val provider:String?=null,val model:String?=null,val pending:Boolean=false,val failed:Boolean=false)
 private data class LocalAttachment(val uri:Uri,val name:String,val mimeType:String?)
-private data class IntegrationStatus(val credentialSaved:Boolean,val available:Boolean)
+private data class IntegrationStatus(val credentialSaved:Boolean,val available:Boolean,val validationStatus:String="unverified",val validatedAt:String?=null)
 private suspend fun readInlineTextAttachment(context:Context, attachment:LocalAttachment):String = withContext(Dispatchers.IO){
  val allowedExtensions=setOf("txt","md","markdown","csv","json","xml","html","htm","css","js","ts","py","java","kt","kts","c","h","cpp","hpp","cs","sql","yaml","yml","toml","ini","log","sh","gradle","properties")
  val extension=attachment.name.substringAfterLast('.', "").lowercase()
@@ -866,12 +866,16 @@ fun MyAgentsApp(){
   val response=ApiClient.request("GET","/v1/providers/status",token=token)
   val credentials=response.optJSONObject("credentials")?:response.optJSONObject("providers")?:JSONObject()
   val capabilities=response.optJSONObject("capabilities")?:JSONObject()
+  val validations=response.optJSONObject("validations")?:JSONObject()
   val implemented=setOf("openai","gemini","groq","github","tavily")
   status=services.associate{(id,_)->
    val capability=capabilities.optJSONObject(id)
+   val validation=validations.optJSONObject(id)
    id to IntegrationStatus(
     credentials.optBoolean(id),
-    capability?.optBoolean("available")?:implemented.contains(id)
+    capability?.optBoolean("available")?:implemented.contains(id),
+    validation?.optString("status","unverified")?:"unverified",
+    validation?.optString("validatedAt")?.takeIf{it.isNotBlank()&&it!="null"}
    )
   }
  }
@@ -887,8 +891,11 @@ fun MyAgentsApp(){
  fun delete(id:String){scope.launch{busy=id;try{ApiClient.request("DELETE","/v1/providers/keys/$id",token=token);refresh();note=s("تم حذف المفتاح المحفوظ","Saved key removed")}catch(e:Exception){note=e.message};busy=null}}
  fun validate(id:String){scope.launch{busy=id;try{
   val result=ApiClient.request("POST","/v1/providers/validate/$id",JSONObject(),token)
-  note=s("تم قبول المفتاح من مزوّد الخدمة. هذا لا يضمن كل الصلاحيات الاختيارية.","Provider accepted the credential. This does not verify every optional permission.")
- }catch(e:Exception){note=e.message?:s("تعذر التحقق من المفتاح","Could not validate credential")};busy=null}}
+  refresh()
+  note=if(result.optString("validation")=="valid")
+   s("تم قبول المفتاح من مزوّد الخدمة. هذا لا يضمن كل الصلاحيات الاختيارية.","Provider accepted the credential. This does not verify every optional permission.")
+  else s("نتيجة التحقق: "+result.optString("validation"),"Validation result: "+result.optString("validation"))
+ }catch(e:Exception){try{refresh()}catch(_:Exception){};note=e.message?:s("تعذر التحقق من المفتاح","Could not validate credential")};busy=null}}
  val savedCount=status.values.count{it.credentialSaved}
  val implementedCount=status.values.count{it.available}
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -928,15 +935,23 @@ fun MyAgentsApp(){
 @Composable private fun IntegrationCard(id:String,name:String,state:IntegrationStatus,busy:Boolean,save:(String)->Unit,delete:()->Unit,validate:()->Unit){
  var expanded by remember(id){mutableStateOf(false)};var secret by remember(id){mutableStateOf("")}
  val statusText=when{
-  state.credentialSaved&&state.available->s("مفتاح محفوظ • التكامل متاح للوظائف المدعومة","Key saved • integration available for supported features")
   state.credentialSaved&&!state.available->s("مفتاح محفوظ • التكامل غير مفعّل بعد","Key saved • integration not implemented yet")
+  state.credentialSaved&&state.validationStatus=="valid"->s("تم التحقق من المفتاح","Credential verified")
+  state.credentialSaved&&state.validationStatus=="rejected"->s("المزوّد رفض المفتاح أو صلاحياته","Provider rejected credential or access")
+  state.credentialSaved&&state.validationStatus=="rate_limited"->s("تعذر التحقق بسبب حدّ الطلبات","Validation rate limited")
+  state.credentialSaved&&state.validationStatus=="unavailable"->s("تعذر الوصول للمزوّد للتحقق","Provider unavailable during validation")
+  state.credentialSaved&&state.available->s("مفتاح محفوظ • لم يتم التحقق منه","Key saved • not validated")
   state.available->s("لا يوجد مفتاح محفوظ","No key saved")
   else->s("التكامل غير مفعّل بعد","Integration not implemented yet")
  }
  Card(Modifier.fillMaxWidth().animateContentSize().clickable{expanded=!expanded},colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(17.dp),elevation=CardDefaults.cardElevation(defaultElevation=3.dp)){
   Column(Modifier.padding(13.dp)){
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-    Column{Text(name,color=Color.White,style=MaterialTheme.typography.titleMedium);Text(statusText,color=if(state.credentialSaved&&state.available)cyan else muted,style=MaterialTheme.typography.bodySmall)}
+    Column{
+     Text(name,color=Color.White,style=MaterialTheme.typography.titleMedium)
+     Text(statusText,color=if(state.credentialSaved&&state.validationStatus=="valid")green else if(state.validationStatus=="rejected")Color(0xFFFF8A80) else muted,style=MaterialTheme.typography.bodySmall)
+     state.validatedAt?.let{Text(s("آخر تحقق: ","Last checked: ")+it.replace("T"," ").take(16),color=muted,style=MaterialTheme.typography.labelSmall)}
+    }
     Text(if(expanded)"−" else "+",color=cyan,fontSize=22.sp)
    }
    AnimatedVisibility(expanded){

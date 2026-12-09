@@ -42,6 +42,15 @@ export async function handleUserProviderKeys(
       "SELECT encrypted_key, iv FROM user_integrations WHERE user_id = ? AND provider = ?"
     ).bind(user.id, provider).first<{ encrypted_key: string; iv: string }>();
     if (!credential) return json({ error: "No saved credential exists for this integration" }, 404);
+    const persistValidation = async (status: "valid" | "rejected" | "rate_limited" | "unavailable") => {
+      try {
+        await env.DB!.prepare(
+          "UPDATE user_integrations SET validation_status = ?, validated_at = ? WHERE user_id = ? AND provider = ?"
+        ).bind(status, new Date().toISOString(), user.id, provider).run();
+      } catch (error) {
+        console.warn("Could not persist provider validation status", error instanceof Error ? error.message : "unknown_error");
+      }
+    };
 
     try {
       const key = await decryptProviderKey(
@@ -74,41 +83,51 @@ export async function handleUserProviderKeys(
         signal: AbortSignal.timeout(8000)
       });
       if (response.ok) {
+        await persistValidation("valid");
         return json({
           ok: true,
           provider,
           validation: "valid",
+          validatedAt: new Date().toISOString(),
           message: "Credential accepted by provider. This does not verify every optional permission or feature."
         });
       }
       if (response.status === 401 || response.status === 403) {
+        await persistValidation("rejected");
         return json({
           ok: false,
           provider,
           validation: "rejected",
+          validatedAt: new Date().toISOString(),
           message: "Provider rejected this credential or its required access."
         }, 422);
       }
       if (response.status === 429) {
+        await persistValidation("rate_limited");
         return json({
           ok: false,
           provider,
           validation: "rate_limited",
+          validatedAt: new Date().toISOString(),
           message: "Provider rate-limited the validation request. Credential validity could not be confirmed."
         }, 429);
       }
+      await persistValidation("unavailable");
       return json({
         ok: false,
         provider,
         validation: "unavailable",
+        validatedAt: new Date().toISOString(),
         message: "Provider returned an unexpected response. Credential validity could not be confirmed."
       }, 502);
     } catch (error) {
+      await persistValidation("unavailable");
       const code = error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network_error";
       return json({
         ok: false,
         provider,
         validation: code,
+        validatedAt: new Date().toISOString(),
         message: "Could not reach the provider to validate this credential."
       }, 502);
     }
@@ -137,7 +156,7 @@ export async function handleUserProviderKeys(
       const encrypted = await encryptProviderKey(body.apiKey, user.id, provider, env.USER_KEYS_ENCRYPTION_KEY);
       const now = new Date().toISOString();
       await env.DB.prepare(
-        "INSERT INTO user_integrations (user_id, provider, encrypted_key, iv, key_version, updated_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, provider) DO UPDATE SET encrypted_key = excluded.encrypted_key, iv = excluded.iv, key_version = excluded.key_version, updated_at = excluded.updated_at"
+        "INSERT INTO user_integrations (user_id, provider, encrypted_key, iv, key_version, updated_at, validation_status, validated_at) VALUES (?, ?, ?, ?, ?, ?, 'unverified', NULL) ON CONFLICT(user_id, provider) DO UPDATE SET encrypted_key = excluded.encrypted_key, iv = excluded.iv, key_version = excluded.key_version, updated_at = excluded.updated_at, validation_status = 'unverified', validated_at = NULL"
       ).bind(user.id, provider, encrypted.ciphertext, encrypted.iv, encrypted.keyVersion, now).run();
       return json({ ok: true, provider, configured: true });
     } catch {
