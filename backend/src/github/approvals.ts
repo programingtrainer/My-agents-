@@ -25,11 +25,16 @@ export async function createGitHubApproval(
   ).bind(userId).first<{ configured: number }>();
   if (!githubCredential) throw new Error("missing_github_key");
   const repository = typeof args.repo === "string" ? args.repo.trim() : "";
-  if (!/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(repository)) {
+  const repoParts = repository.split("/");
+  if (repoParts.length !== 2 || repoParts.some((part) =>
+    !/^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,98}[A-Za-z0-9])?$/.test(part) || part === "." || part === ".."
+  )) {
     throw new Error("invalid_github_repository");
   }
-  const summary = typeof args.summary === "string" ? args.summary.trim() : "";
-  const commitMessage = typeof args.commit_message === "string" ? args.commit_message.trim() : "";
+  const summary = typeof args.summary === "string" ? args.summary.replace(/[\u0000-\u001f\u007f]/g, " ").trim() : "";
+  const commitMessage = typeof args.commit_message === "string"
+    ? args.commit_message.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim()
+    : "";
   if (!summary || summary.length > 240) throw new Error("invalid_approval_summary");
   if (!commitMessage || commitMessage.length > 180) throw new Error("invalid_approval_commit_message");
 
