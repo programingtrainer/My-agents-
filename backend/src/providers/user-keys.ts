@@ -1,6 +1,7 @@
 import type { Env } from "../index";
 import { requireUser } from "../auth/routes";
 import { decryptProviderKey, encryptProviderKey, type ProviderId } from "../security/provider-keys";
+import { parseDiscordWebhookUrl } from "../security/discord-webhook";
 
 const providers = new Set<ProviderId>([
   "openai", "gemini", "groq", "github", "cloudflare", "huggingface",
@@ -73,18 +74,8 @@ export async function handleUserProviderKeys(
           "user-agent": "MY-AGENTS-Credential-Validator"
         };
       } else if (provider === "discord") {
-        let webhook: URL;
-        try { webhook = new URL(key); }
-        catch {
-          await persistValidation("rejected");
-          return json({ ok: false, provider, validation: "rejected", message: "Use a valid Discord webhook URL." }, 422);
-        }
-        if (
-          webhook.protocol !== "https:" ||
-          !["discord.com", "discordapp.com"].includes(webhook.hostname) ||
-          !/^\/api\/webhooks\/[0-9]+\/[A-Za-z0-9._-]+$/.test(webhook.pathname) ||
-          webhook.username || webhook.password || webhook.port || webhook.search || webhook.hash
-        ) {
+        const webhook = parseDiscordWebhookUrl(key);
+        if (!webhook) {
           await persistValidation("rejected");
           return json({ ok: false, provider, validation: "rejected", message: "Use a valid Discord webhook URL." }, 422);
         }
