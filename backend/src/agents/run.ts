@@ -391,8 +391,13 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
     const message = error instanceof Error ? error.message : "unknown_error";
     if (message === "missing_tavily_key") return json({ error: "missing_tool_key", tool: "web_search", provider: "tavily", message: "Add your Tavily API key in API Center to enable web search for this agent." }, 409);
     if (message === "missing_github_key") return json({ error: "missing_tool_key", tool: "github_read", provider: "github", message: "Connect GitHub in API Center to enable read-only repository access." }, 409);
-    if (message === "tool_storage_unavailable") return json({ error: "tool_storage_unavailable" }, 503);
-    if (message === "invalid_web_search_query" || message === "invalid_github_arguments") return json({ error: "invalid_tool_arguments" }, 400);
+    if (message === "tool_storage_unavailable" || message === "approval_storage_unavailable") return json({ error: "tool_storage_unavailable" }, 503);
+    if (
+      message === "invalid_web_search_query" || message === "invalid_github_arguments" ||
+      message === "invalid_github_repository" || message === "invalid_approval_summary" ||
+      message === "invalid_approval_commit_message" || message === "invalid_approval_files" ||
+      message === "approval_requires_1_to_10_files" || message === "approval_files_exceed_100kb"
+    ) return json({ error: "invalid_tool_arguments", details: message }, 400);
     if (message === "github_file_not_text" || message === "github_file_too_large") return json({ error: message }, 422);
     if (message.includes("github_provider_error_401") || message.includes("github_provider_error_403")) return json({ error: "github_access_denied", message: "The connected GitHub token cannot access this repository or needs updated permissions." }, 403);
     if (message.includes("github_provider_error_404")) return json({ error: "github_resource_not_found" }, 404);
