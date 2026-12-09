@@ -1051,7 +1051,7 @@ fun MyAgentsApp(){
   }
   LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=8.dp)){
    items(services.filter{it.first.contains(query,true)||it.second.contains(query,true)}){(id,name)->
-    IntegrationCard(id,name,status[id]?:IntegrationStatus(false,id in setOf("openai","gemini","groq","github","tavily")),busy==id,{save(id,it)},{delete(id)},{validate(id)})
+    IntegrationCard(id,name,status[id]?:IntegrationStatus(false,id in setOf("openai","gemini","groq","github","tavily","discord","telegram")),busy==id,{save(id,it)},{delete(id)},{validate(id)})
    }
   }
  }
