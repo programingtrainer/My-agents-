@@ -824,7 +824,7 @@ fun MyAgentsApp(){
      val output=item.optString("result")
      if(output.isBlank()||output=="null")null else item.optString("agent_id") to output
     }
-    if(status=="completed"||status=="failed"){
+    if(status=="completed"||status=="failed"||status=="cancelled"){
      loadHistory()
      return@LaunchedEffect
     }
@@ -865,6 +865,21 @@ fun MyAgentsApp(){
    }catch(e:Exception){note=e.message}
   }
  }
+ fun cancelTask(id:String){
+  if(busy)return
+  scope.launch{
+   busy=true;note=null
+   try{
+    val response=ApiClient.request("POST","/v1/tasks/"+id+"/cancel",JSONObject(),token)
+    note=if(response.optString("status")=="cancelled")s("تم إلغاء المهمة بأمان.","Task cancelled safely.") else s("تم تسجيل طلب الإلغاء وسيكتمل عند توقف سير التنفيذ.","Cancellation requested; it will finish when the workflow stops.")
+    loadHistory()
+    loadDetail(id)
+   }catch(e:Exception){
+    note=e.message?:s("تعذر تأكيد الإلغاء الآن. سيحاول النظام إكمال الطلب تلقائيًا.","Cancellation could not be confirmed yet. The system will retry it automatically.")
+    runCatching{loadHistory();loadDetail(id)}
+   }finally{busy=false}
+  }
+ }
  fun retryTask(id:String){
   if(busy)return
   scope.launch{
@@ -891,6 +906,7 @@ fun MyAgentsApp(){
  val completed=liveProgress?.optInt("completed",0)?:0
  val running=liveProgress?.optInt("running",0)?:0
  val failed=liveProgress?.optInt("failed",0)?:0
+ val cancelled=liveProgress?.optInt("cancelled",0)?:0
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
   PageHeader(s("مركز تنفيذ المهام","MULTI-AGENT TASK CENTER"),back)
   Text(s("سيد يخطط للمهمة ويختار الوكلاء المتخصصين ويمرر نتائجهم لبعض ثم يجمع الإجابة.","Sayed plans the task, selects specialists, shares their findings, and synthesizes the result."),color=muted,style=MaterialTheme.typography.bodySmall)
@@ -906,12 +922,12 @@ fun MyAgentsApp(){
   Button({runTask()},Modifier.fillMaxWidth(),enabled=!busy&&(prompt.isNotBlank()||attachments.isNotEmpty())&&activeTaskCount<activeTaskLimit,shape=RoundedCornerShape(13.dp)){
    if(busy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp,color=Color.White) else Text(s("ابدأ تنفيذ المهمة","RUN TASK"))
   }
-  if(taskId!=null && taskDetail?.optJSONObject("task")?.optString("status") !in listOf("completed","failed")){
+  if(taskId!=null && taskDetail?.optJSONObject("task")?.optString("status") !in listOf("completed","failed","cancelled")){
    Surface(color=Color(0xFF10243A),shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth()){
     Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
      Text(s("مراقبة التنفيذ","LIVE TASK MONITOR"),color=cyan,fontWeight=FontWeight.Bold)
      Text(if(taskId==null)s("جارٍ إنشاء المهمة والتخطيط...","Creating task and planning...") else s("المهمة: "+taskId!!.take(8),"Task: "+taskId!!.take(8)),color=Color.White)
-     Text(s("مكتمل: $completed / $total  •  قيد التنفيذ: $running  •  فشل: $failed","Completed: $completed / $total  •  Running: $running  •  Failed: $failed"),color=muted,style=MaterialTheme.typography.bodySmall)
+     Text(s("مكتمل: $completed / $total  •  قيد التنفيذ: $running  •  فشل: $failed  •  ملغى: $cancelled","Completed: $completed / $total  •  Running: $running  •  Failed: $failed  •  Cancelled: $cancelled"),color=muted,style=MaterialTheme.typography.bodySmall)
      if(total==0)LinearProgressIndicator(Modifier.fillMaxWidth()) else LinearProgressIndicator(progress=completed.toFloat()/total.toFloat(),modifier=Modifier.fillMaxWidth())
     }
    }
@@ -924,6 +940,9 @@ fun MyAgentsApp(){
    val recoveryAttempts=detailTask?.optInt("recovery_attempt_count",0)?:0
    val recoveryState=detailTask?.optString("recovery_state").orEmpty()
    val recoveryError=detailTask?.optString("recovery_last_error").orEmpty()
+   val retryParent=detailTask?.optString("retry_of_task_id").orEmpty()
+   val cancelReason=detailTask?.optString("cancel_reason").orEmpty()
+   if(retryParent.isNotBlank()&&retryParent!="null")Text(s("إعادة محاولة للمهمة: ","Retry of task: ")+retryParent.take(8),color=muted,style=MaterialTheme.typography.bodySmall)
    if(recoveryAttempts>0||recoveryState=="blocked"||recoveryState=="exhausted"){
     val recoveryMessage=when(recoveryState){
      "restarted"->s("تمت محاولة استعادة المهمة تلقائياً ($recoveryAttempts).","Automatic recovery attempt $recoveryAttempts was started.")
@@ -936,6 +955,15 @@ fun MyAgentsApp(){
     if(recoveryError.isNotBlank()&&recoveryError!="null")Text(s("رمز الحالة: $recoveryError","Recovery code: $recoveryError"),color=muted,style=MaterialTheme.typography.bodySmall)
    }
    val requiresReattachment=detailPrompt.contains("[Attached text files:")
+   if(detailStatus=="queued"||detailStatus=="planning"||detailStatus=="running"){
+    OutlinedButton({taskId?.let{cancelTask(it)}},Modifier.fillMaxWidth(),enabled=!busy,shape=RoundedCornerShape(12.dp)){
+     Text(s("إلغاء المهمة","CANCEL TASK"),color=Color(0xFFFFB36B))
+    }
+   }else if(detailStatus=="cancelling"){
+    Text(s("تم طلب الإلغاء، وجارٍ إيقاف التنفيذ الآمن...","Cancellation requested. Safely stopping execution..."),color=Color(0xFFFFB36B),style=MaterialTheme.typography.bodySmall)
+   }else if(detailStatus=="cancelled"){
+    Text(s("تم إلغاء المهمة.","Task cancelled.")+(if(cancelReason.isNotBlank()&&cancelReason!="null")" · "+cancelReason else ""),color=muted,style=MaterialTheme.typography.bodySmall)
+   }
    if(detailStatus=="failed"){
     if(requiresReattachment){
      Text(s("هذه المهمة اعتمدت على ملفات مرفقة انتهى تخزينها المؤقت. أنشئ مهمة جديدة وأرفق الملفات مرة أخرى.","This task used temporary attachments that have expired. Create a new task and attach the files again."),color=Color(0xFFFFB36B),style=MaterialTheme.typography.bodySmall)
@@ -954,6 +982,11 @@ fun MyAgentsApp(){
       Column(Modifier.padding(11.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
        Text(step.optString("agent_id"),color=Color.White,fontWeight=FontWeight.SemiBold)
        Text(step.optString("status")+"  •  "+s("المحاولة ","Attempt ")+step.optInt("attemptCount",step.optInt("attempt_count",0)),color=if(step.optString("status")=="completed")green else muted,style=MaterialTheme.typography.bodySmall)
+       val dependencies=step.optJSONArray("dependsOn")
+       if(dependencies!=null&&dependencies.length()>0){
+        val labels=(0 until dependencies.length()).joinToString(", "){"#"+dependencies.optInt(it)}
+        Text(s("يعتمد على الخطوات: ","Depends on steps: ")+labels,color=muted,style=MaterialTheme.typography.labelSmall)
+       }
        val error=step.optString("error")
        if(error.isNotBlank()&&error!="null")Text(error,color=Color(0xFFFFB36B),style=MaterialTheme.typography.bodySmall)
       }
