@@ -83,10 +83,17 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
       "UPDATE agent_action_approvals SET status = 'expired', updated_at = ? WHERE status = 'pending' AND expires_at <= ?"
     ).bind(nowIso, nowIso),
     env.DB.prepare(
-      "UPDATE agent_action_approvals SET status = 'failed', result_json = ?, updated_at = ? WHERE status = 'executing' AND updated_at < ?"
-    ).bind(JSON.stringify({ error: "execution_lease_expired" }), nowIso, approvalLeaseCutoff),
+      "UPDATE agent_action_approvals SET status = CASE WHEN provider = 'discord' THEN 'unknown' ELSE 'failed' END, " +
+      "result_json = CASE WHEN provider = 'discord' THEN ? ELSE ? END, updated_at = ? " +
+      "WHERE status = 'executing' AND updated_at < ?"
+    ).bind(
+      JSON.stringify({ error: "discord_send_outcome_unknown" }),
+      JSON.stringify({ error: "execution_lease_expired" }),
+      nowIso,
+      approvalLeaseCutoff
+    ),
     env.DB.prepare(
-      "DELETE FROM agent_action_approvals WHERE status IN ('executed','rejected','failed','expired') AND updated_at < ?"
+      "DELETE FROM agent_action_approvals WHERE status IN ('executed','rejected','failed','expired','unknown') AND updated_at < ?"
     ).bind(approvalRetentionCutoff)
   ]);
 

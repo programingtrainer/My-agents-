@@ -33,7 +33,7 @@ export async function handleUserProviderKeys(
   const validateMatch = /^\/v1\/providers\/validate\/([a-z0-9_-]+)$/.exec(pathname);
   if (request.method === "POST" && validateMatch) {
     const provider = validateMatch[1] as ProviderId;
-    const supported = new Set<ProviderId>(["openai", "gemini", "groq", "github"]);
+    const supported = new Set<ProviderId>(["openai", "gemini", "groq", "github", "discord"]);
     if (!supported.has(provider)) {
       return json({ error: "Credential validation is not available for this integration" }, 422);
     }
@@ -72,6 +72,24 @@ export async function handleUserProviderKeys(
           "x-github-api-version": "2022-11-28",
           "user-agent": "MY-AGENTS-Credential-Validator"
         };
+      } else if (provider === "discord") {
+        let webhook: URL;
+        try { webhook = new URL(key); }
+        catch {
+          await persistValidation("rejected");
+          return json({ ok: false, provider, validation: "rejected", message: "Use a valid Discord webhook URL." }, 422);
+        }
+        if (
+          webhook.protocol !== "https:" ||
+          !["discord.com", "discordapp.com"].includes(webhook.hostname) ||
+          !/^\/api\/webhooks\/[0-9]+\/[A-Za-z0-9._-]+$/.test(webhook.pathname) ||
+          webhook.username || webhook.password || webhook.port || webhook.search || webhook.hash
+        ) {
+          await persistValidation("rejected");
+          return json({ ok: false, provider, validation: "rejected", message: "Use a valid Discord webhook URL." }, 422);
+        }
+        endpoint = webhook.toString();
+        headers = {};
       } else {
         endpoint = "https://generativelanguage.googleapis.com/v1beta/models";
         headers = { "x-goog-api-key": key };
@@ -80,6 +98,7 @@ export async function handleUserProviderKeys(
       const response = await fetch(endpoint, {
         method: "GET",
         headers,
+        redirect: "error",
         signal: AbortSignal.timeout(8000)
       });
       if (response.ok) {
@@ -92,7 +111,7 @@ export async function handleUserProviderKeys(
           message: "Credential accepted by provider. This does not verify every optional permission or feature."
         });
       }
-      if (response.status === 401 || response.status === 403) {
+      if (response.status === 401 || response.status === 403 || (provider === "discord" && response.status === 404)) {
         await persistValidation("rejected");
         return json({
           ok: false,

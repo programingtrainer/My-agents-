@@ -186,7 +186,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Community Coordinator. Assist only with the social function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": [],
+    "allowedTools": ["discord_propose_message"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -197,7 +197,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Communications Assistant. Assist only with the social function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": [],
+    "allowedTools": ["discord_propose_message"],
     "requiresApproval": true,
     "enabled": true
   },

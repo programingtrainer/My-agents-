@@ -3,7 +3,7 @@ import { requireUser } from "../auth/routes";
 import { AGENTS, getAgent } from "./registry";
 import { decryptProviderKey } from "../security/provider-keys";
 import { retrieveAgentMemory, retrieveAgentLessons } from "./memory";
-import { createGitHubApproval } from "../github/approvals";
+import { createDiscordApproval, createGitHubApproval } from "../github/approvals";
 
 type Brain = "openai" | "gemini" | "groq";
 const brains = new Set<Brain>(["openai", "gemini", "groq"]);
@@ -100,6 +100,9 @@ function roleInstructions(agentId: string, original: string): string {
       : "",
     agent?.allowedTools.includes("github_propose_changes")
       ? "You may propose changes to a GitHub repository only by using the github_propose_changes tool. Output ONLY JSON: {\"tool\":\"github_propose_changes\",\"arguments\":{\"repo\":\"owner/repository\",\"summary\":\"short explanation for the user\",\"commit_message\":\"short commit message\",\"files\":[{\"path\":\"relative/path\",\"content\":\"complete text file content\"}]}}. This creates a pending approval request only. It does NOT write to GitHub. Before modifying existing files, use github_read to inspect their current contents; do not overwrite files you have not inspected. Never claim the repository changed until the user explicitly approves and the tool confirms execution. Only propose changes to repositories the user owns or are authorized to modify. Never include secrets, credentials, private keys, or environment files. The user will review the files and approve or reject the proposal."
+      : "",
+    agent?.allowedTools.includes("discord_propose_message")
+      ? "You may draft a single Discord message only by using the discord_propose_message tool. Output ONLY JSON: {\"tool\":\"discord_propose_message\",\"arguments\":{\"summary\":\"short purpose of the message\",\"content\":\"complete message text\"}}. This creates a pending approval request only; it does NOT send anything. Only prepare a message when the user explicitly asks. Never create bulk or repeated messages. The user must review and approve the exact text before sending. Do not include private data, secrets, or mention everyone; the send endpoint suppresses mass mentions."
       : "",
     agent?.allowedTools.length
       ? "Use only tools explicitly listed in your granted tool permissions. No other external actions are available."
@@ -333,7 +336,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       executedCalls.add(callSignature);
       toolCalls++;
 
-      if (!agent.allowedTools.includes(requested.tool) || !["web_search", "github_read", "github_propose_changes"].includes(requested.tool)) {
+      if (!agent.allowedTools.includes(requested.tool) || !["web_search", "github_read", "github_propose_changes", "discord_propose_message"].includes(requested.tool)) {
         await recordToolRun(env, userId, agent.id, requested.tool, "denied", requested.arguments, Date.now(), undefined, "tool_not_granted");
         result = await callBrain(
           provider,
@@ -351,8 +354,10 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
           toolResult = await executeWebSearch(env, userId, requested.arguments.query);
         } else if (requested.tool === "github_read") {
           toolResult = await executeGitHubRead(env, userId, requested.arguments);
-        } else {
+        } else if (requested.tool === "github_propose_changes") {
           toolResult = await createGitHubApproval(env, userId, agent.id, requested.arguments);
+        } else {
+          toolResult = await createDiscordApproval(env, userId, agent.id, requested.arguments);
         }
         await recordToolRun(env, userId, agent.id, requested.tool, "succeeded", requested.arguments, toolStartedAt, toolResult);
       } catch (toolError) {
@@ -391,6 +396,12 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
     const message = error instanceof Error ? error.message : "unknown_error";
     if (message === "missing_tavily_key") return json({ error: "missing_tool_key", tool: "web_search", provider: "tavily", message: "Add your Tavily API key in API Center to enable web search for this agent." }, 409);
     if (message === "missing_github_key") return json({ error: "missing_tool_key", tool: "github_read", provider: "github", message: "Connect GitHub in API Center to enable read-only repository access." }, 409);
+    if (message === "missing_discord_key") return json({ error: "missing_tool_key", tool: "discord_propose_message", provider: "discord", message: "Save and validate a Discord webhook URL in API Center before drafting messages." }, 409);
+    if (message === "discord_webhook_not_validated") return json({ error: "discord_webhook_not_validated", message: "Validate your Discord webhook in API Center before proposing a message." }, 409);
+    if (message === "approval_queue_full") return json({ error: "approval_queue_full", message: "You have 20 active approval requests. Review or reject some before creating more." }, 429);
+    if (message === "invalid_discord_message" || message === "discord_message_contains_secret") {
+      return json({ error: "invalid_tool_arguments", details: message }, 400);
+    }
     if (message === "tool_storage_unavailable" || message === "approval_storage_unavailable") return json({ error: "tool_storage_unavailable" }, 503);
     if (
       message === "invalid_web_search_query" || message === "invalid_github_arguments" ||
