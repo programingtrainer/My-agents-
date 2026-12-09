@@ -58,7 +58,7 @@ private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, INTEGRATIONS, ROUTER,
 private data class Agent(val id:String,val name:String,val group:String,val center:String,val approval:Boolean)
 private data class AgentGroup(val id:String,val agentCount:Int,val agents:List<Pair<String,String>>)
 private data class ApprovalFile(val path:String,val content:String)
-private data class GitHubApproval(val id:String,val agentId:String,val repository:String,val summary:String,val commitMessage:String,val files:List<ApprovalFile>,val status:String,val branchUrl:String?,val commitSha:String?,val expiresAt:String)
+private data class GitHubApproval(val id:String,val agentId:String,val provider:String,val actionType:String,val repository:String,val summary:String,val commitMessage:String,val messageContent:String,val files:List<ApprovalFile>,val status:String,val branchUrl:String?,val commitSha:String?,val messageId:String?,val expiresAt:String)
 private data class GroupMessage(val id:String,val role:String,val agentId:String?,val content:String)
 private data class ChatMessage(val id:String,val role:String,val content:String,val provider:String?=null,val model:String?=null,val pending:Boolean=false,val failed:Boolean=false)
 private data class LocalAttachment(val uri:Uri,val name:String,val mimeType:String?)
@@ -222,10 +222,12 @@ fun MyAgentsApp(){
     }
     val result=item.optJSONObject("result")
     GitHubApproval(
-     item.optString("id"),item.optString("agentId"),item.optString("repository"),
-     item.optString("summary"),item.optString("commitMessage"),files,
-     item.optString("status"),result?.optString("branchUrl")?.takeIf{it.isNotBlank()&&it!="null"},
-     result?.optString("commitSha")?.takeIf{it.isNotBlank()&&it!="null"},item.optString("expiresAt")
+     item.optString("id"),item.optString("agentId"),item.optString("provider"),item.optString("actionType"),
+     item.optString("repository"),item.optString("summary"),item.optString("commitMessage"),
+     item.optString("messageContent"),files,item.optString("status"),
+     result?.optString("branchUrl")?.takeIf{it.isNotBlank()&&it!="null"},
+     result?.optString("commitSha")?.takeIf{it.isNotBlank()&&it!="null"},
+     result?.optString("messageId")?.takeIf{it.isNotBlank()&&it!="null"},item.optString("expiresAt")
     )
    }
   }catch(e:Exception){note=e.message?:s("تعذر تحميل الموافقات","Could not load approvals")}
@@ -238,8 +240,10 @@ fun MyAgentsApp(){
    val result=ApiClient.request("POST","/v1/approvals/$id/decision",JSONObject().put("decision",decision),token)
    if(decision=="approve"){
     val output=result.optJSONObject("result")
-    note=s("تم إنشاء فرع مستقل في GitHub: ","Created a separate GitHub branch: ")+(output?.optString("branch")?:"")
-   }else note=s("تم رفض التعديل المقترح. لم يتم تغيير المستودع.","Proposal rejected. The repository was not changed.")
+    note=if(output?.optString("provider")=="discord")
+     s("تم إرسال الرسالة إلى Discord.","Message sent to Discord.")
+    else s("تم إنشاء فرع مستقل في GitHub: ","Created a separate GitHub branch: ")+(output?.optString("branch")?:"")
+   }else note=s("تم رفض الطلب. لم يتم تنفيذ أي إجراء خارجي.","Proposal rejected. No external action was performed.")
    refresh()
   }catch(e:Exception){
    note=e.message?:s("تعذر تنفيذ القرار","Could not process decision")
@@ -264,11 +268,17 @@ fun MyAgentsApp(){
        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
         Text(approval.repository,color=cyan,fontWeight=FontWeight.Bold)
         Text(approval.summary,color=Color.White,style=MaterialTheme.typography.bodyMedium)
-        Text(approval.agentId+" • "+approval.files.size+" "+s("ملف","files"),color=muted,style=MaterialTheme.typography.labelSmall)
+        Text(approval.agentId+" • "+if(approval.provider=="discord")s("رسالة Discord","Discord message") else approval.files.size.toString()+" "+s("ملف","files"),color=muted,style=MaterialTheme.typography.labelSmall)
        }
-       Text(approval.status.uppercase(),color=when(approval.status){"pending"->Color(0xFFFFC46B);"executed"->green;"rejected"->muted;"failed"->Color(0xFFFF8A80);else->cyan},style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+       Text(approval.status.uppercase(),color=when(approval.status){"pending"->Color(0xFFFFC46B);"executed"->green;"rejected"->muted;"failed"->Color(0xFFFF8A80);"unknown"->Color(0xFFFFC46B);else->cyan},style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
       }
-      Text(s("رسالة الـCommit: ","Commit message: ")+approval.commitMessage,color=muted,style=MaterialTheme.typography.bodySmall)
+      if(approval.commitMessage.isNotBlank())Text(s("رسالة الـCommit: ","Commit message: ")+approval.commitMessage,color=muted,style=MaterialTheme.typography.bodySmall)
+      if(approval.messageContent.isNotBlank())Surface(color=Color(0xFF0B1422),shape=RoundedCornerShape(10.dp),modifier=Modifier.fillMaxWidth()){
+       Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+        Text(s("معاينة رسالة Discord","DISCORD MESSAGE PREVIEW"),color=cyan,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
+        Text(approval.messageContent,color=Color(0xFFD5E1EF),style=MaterialTheme.typography.bodyMedium)
+       }
+      }
       approval.files.forEach{file->
        var showFull by remember(approval.id,file.path){mutableStateOf(false)}
        Surface(color=Color(0xFF0B1422),shape=RoundedCornerShape(10.dp),modifier=Modifier.fillMaxWidth()){
@@ -280,14 +290,20 @@ fun MyAgentsApp(){
        }
       }
       if(approval.status=="executed"){
-       approval.branchUrl?.let{Text(it,color=green,style=MaterialTheme.typography.bodySmall)}
-       approval.commitSha?.let{Text("Commit: "+it,color=muted,style=MaterialTheme.typography.labelSmall)}
-       Text(s("تم إنشاء التعديلات على فرع منفصل. لم يتم الدمج إلى الفرع الرئيسي.","Changes were committed to a separate branch. Nothing was merged into the default branch."),color=green,style=MaterialTheme.typography.bodySmall)
+       if(approval.provider=="discord"){
+        Text(s("تم إرسال الرسالة إلى Discord.","Message sent to Discord."),color=green,style=MaterialTheme.typography.bodySmall)
+        approval.messageId?.let{Text("Message ID: "+it,color=muted,style=MaterialTheme.typography.labelSmall)}
+       }else{
+        approval.branchUrl?.let{Text(it,color=green,style=MaterialTheme.typography.bodySmall)}
+        approval.commitSha?.let{Text("Commit: "+it,color=muted,style=MaterialTheme.typography.labelSmall)}
+        Text(s("تم إنشاء التعديلات على فرع منفصل. لم يتم الدمج إلى الفرع الرئيسي.","Changes were committed to a separate branch. Nothing was merged into the default branch."),color=green,style=MaterialTheme.typography.bodySmall)
+       }
       }
+      if(approval.status=="unknown")Text(s("تعذر التأكد هل أُرسلت الرسالة. افحص قناة Discord يدويًا قبل أي محاولة أخرى لتجنب التكرار.","Send outcome is unknown. Check the Discord channel before any further attempt to avoid duplicates."),color=Color(0xFFFFC46B),style=MaterialTheme.typography.bodySmall)
       if(approval.status=="pending"||approval.status=="failed"){
        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
         Button({decide(approval.id,"approve")},Modifier.weight(1f),enabled=busyId!=approval.id,shape=RoundedCornerShape(11.dp)){
-         Text(if(approval.status=="failed")s("إعادة المحاولة","RETRY") else s("موافقة وتنفيذ","APPROVE & COMMIT"))
+         Text(if(approval.status=="failed")s("إعادة المحاولة","RETRY") else if(approval.provider=="discord")s("موافقة وإرسال","APPROVE & SEND") else s("موافقة وتنفيذ","APPROVE & COMMIT"))
         }
         OutlinedButton({decide(approval.id,"reject")},Modifier.weight(1f),enabled=busyId!=approval.id&&approval.status=="pending",shape=RoundedCornerShape(11.dp)){
          Text(s("رفض","REJECT"))
