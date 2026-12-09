@@ -4,6 +4,7 @@ import { decryptProviderKey } from "../security/provider-keys";
 import { commitApprovedGitHubFiles, validateFiles } from "./repositories";
 import { parseDiscordWebhookUrl, validateDiscordMessage } from "../security/discord-webhook";
 import { isTelegramBotToken, isTelegramChatId, validateTelegramMessage } from "../security/telegram-bot";
+import { isSlackBotToken, isSlackChannelId, validateSlackMessage } from "../security/slack";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
   status,
@@ -18,6 +19,8 @@ type ApprovalPayload = {
   tokenFingerprint?: string;
   chatId?: string;
   text?: string;
+  channelId?: string;
+  slackTokenFingerprint?: string;
 };
 
 async function fingerprint(value: string): Promise<string> {
@@ -182,6 +185,57 @@ export async function createTelegramApproval(
   };
 }
 
+export async function createSlackApproval(
+  env: Env,
+  userId: string,
+  agentId: string,
+  args: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  if (!env.DB) throw new Error("approval_storage_unavailable");
+  if (!env.USER_KEYS_ENCRYPTION_KEY) throw new Error("tool_storage_unavailable");
+  const credential = await env.DB.prepare(
+    "SELECT encrypted_key, iv, validation_status FROM user_integrations WHERE user_id = ? AND provider = 'slack'"
+  ).bind(userId).first<{ encrypted_key: string; iv: string; validation_status: string }>();
+  if (!credential) throw new Error("missing_slack_key");
+  if (credential.validation_status !== "valid") throw new Error("slack_bot_not_validated");
+  const botToken = await decryptProviderKey(
+    credential.encrypted_key, credential.iv, userId, "slack", env.USER_KEYS_ENCRYPTION_KEY
+  );
+  if (!isSlackBotToken(botToken)) throw new Error("invalid_slack_bot_token");
+  const tokenFingerprint = await fingerprint(botToken);
+  const channelId = typeof args.channel_id === "string" ? args.channel_id.trim() : "";
+  if (!isSlackChannelId(channelId)) throw new Error("invalid_slack_channel_id");
+  const messageValidation = validateSlackMessage(args.text);
+  if (!messageValidation.ok) throw new Error(messageValidation.error);
+  const message = messageValidation.text;
+  const summary = (typeof args.summary === "string"
+    ? args.summary.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 180)
+    : "") || "Slack message proposal";
+
+  const id = crypto.randomUUID();
+  const now = new Date();
+  const createdAt = now.toISOString();
+  const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
+  const payload: ApprovalPayload = { channelId, text: message, slackTokenFingerprint: tokenFingerprint };
+  const inserted = await env.DB.prepare(
+    "INSERT INTO agent_action_approvals (id, user_id, agent_id, provider, action_type, repository, summary, payload_json, status, created_at, updated_at, expires_at) " +
+    "SELECT ?, ?, ?, 'slack', 'send_message', 'Slack', ?, ?, 'pending', ?, ?, ? " +
+    "WHERE (SELECT COUNT(*) FROM agent_action_approvals WHERE user_id = ? AND status IN ('pending','executing')) < 20"
+  ).bind(id, userId, agentId, summary, JSON.stringify(payload), createdAt, createdAt, expiresAt, userId).run();
+  if ((inserted.meta?.changes ?? 0) !== 1) throw new Error("approval_queue_full");
+
+  return {
+    approvalId: id,
+    status: "pending_approval",
+    provider: "slack",
+    channelId,
+    summary,
+    messageLength: message.length,
+    expiresAt,
+    note: "No Slack message has been sent. The user must approve the exact channel and message first."
+  };
+}
+
 async function sendTelegramMessage(
   botToken: string,
   chatId: string,
@@ -223,6 +277,55 @@ async function sendTelegramMessage(
     messageId: String(message.message_id),
     chatId: String(chat?.id ?? chatId)
   };
+}
+
+async function sendSlackMessage(
+  botToken: string,
+  channelId: string,
+  text: string
+): Promise<Record<string, unknown>> {
+  if (!isSlackBotToken(botToken)) throw new Error("slack_bot_token_invalid");
+  let response: Response;
+  try {
+    response = await fetch("https://slack.com/api/chat.postMessage", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + botToken,
+        "content-type": "application/json; charset=utf-8"
+      },
+      body: JSON.stringify({
+        channel: channelId,
+        text,
+        link_names: false,
+        parse: "none",
+        unfurl_links: false,
+        unfurl_media: false
+      }),
+      redirect: "error",
+      signal: AbortSignal.timeout(10000)
+    });
+  } catch {
+    throw new Error("slack_send_outcome_unknown");
+  }
+
+  let result: Record<string, unknown>;
+  try { result = await response.json() as Record<string, unknown>; }
+  catch {
+    if (response.status === 429) throw new Error("slack_rate_limited");
+    throw new Error("slack_send_outcome_unknown");
+  }
+  if (response.status === 429) throw new Error("slack_rate_limited");
+  if (response.status >= 500) throw new Error("slack_send_outcome_unknown");
+  if (!response.ok || result.ok !== true) {
+    const code = typeof result.error === "string" ? result.error : "rejected";
+    if (code === "ratelimited") throw new Error("slack_rate_limited");
+    if (code === "missing_scope") throw new Error("slack_missing_scope");
+    throw new Error("slack_send_rejected_" + code);
+  }
+  if (typeof result.ts !== "string" || typeof result.channel !== "string") {
+    throw new Error("slack_send_outcome_unknown");
+  }
+  return { provider: "slack", messageId: result.ts, channelId: result.channel };
 }
 
 async function sendDiscordWebhookMessage(webhookValue: string, content: string): Promise<Record<string, unknown>> {
@@ -298,7 +401,7 @@ export async function handleGitHubApprovals(
           content: ["pending", "failed", "executing", "unknown"].includes(row.status) ? String(file.content || "") : ""
         })) : [],
         messageContent: payload.content || payload.text || "",
-        messageTarget: payload.chatId || "",
+        messageTarget: payload.chatId || payload.channelId || "",
         status: row.status,
         result,
         createdAt: row.created_at,
@@ -349,7 +452,7 @@ export async function handleGitHubApprovals(
     return json({ ok: true, approvalId: approval.id, status: "rejected" });
   }
 
-  if (approval.provider !== "github" && approval.provider !== "discord" && approval.provider !== "telegram") {
+  if (approval.provider !== "github" && approval.provider !== "discord" && approval.provider !== "telegram" && approval.provider !== "slack") {
     return json({ error: "unsupported_approval_provider" }, 422);
   }
   if (
@@ -366,14 +469,18 @@ export async function handleGitHubApprovals(
       ? "Connect GitHub in API Center before approving repository changes."
       : approval.provider === "discord"
         ? "Connect a Discord webhook in API Center before approving messages."
-        : "Connect a Telegram bot token in API Center before approving messages."
+        : approval.provider === "telegram"
+          ? "Connect a Telegram bot token in API Center before approving messages."
+          : "Connect a Slack bot token in API Center before approving messages."
   }, 409);
   if (approval.provider !== "github" && credential.validation_status !== "valid") {
     return json({
-      error: approval.provider === "discord" ? "discord_webhook_not_validated" : "telegram_bot_not_validated",
+      error: approval.provider === "discord" ? "discord_webhook_not_validated" : approval.provider === "telegram" ? "telegram_bot_not_validated" : "slack_bot_not_validated",
       message: approval.provider === "discord"
         ? "Validate the Discord webhook in API Center before sending."
-        : "Validate the Telegram bot token in API Center before sending."
+        : approval.provider === "telegram"
+          ? "Validate the Telegram bot token in API Center before sending."
+          : "Validate the Slack bot token in API Center before sending."
     }, 409);
   }
 
@@ -396,6 +503,13 @@ export async function handleGitHubApprovals(
     )) {
       throw new Error("invalid_telegram_payload");
     }
+    if (approval.provider === "slack" && (
+      !validateSlackMessage(payload.text).ok ||
+      !isSlackChannelId(payload.channelId) ||
+      typeof payload.slackTokenFingerprint !== "string"
+    )) {
+      throw new Error("invalid_slack_payload");
+    }
   } catch {
     await env.DB.prepare(
       "UPDATE agent_action_approvals SET status = 'failed', result_json = ?, updated_at = ? WHERE id = ? AND user_id = ?"
@@ -405,7 +519,8 @@ export async function handleGitHubApprovals(
 
   let discordWebhookUrl: string | null = null;
   let telegramBotToken: string | null = null;
-  if (approval.provider === "discord" || approval.provider === "telegram") {
+  let slackBotToken: string | null = null;
+  if (approval.provider === "discord" || approval.provider === "telegram" || approval.provider === "slack") {
     try {
       const integrationKey = await decryptProviderKey(
         credential.encrypted_key, credential.iv, user.id, approval.provider, env.USER_KEYS_ENCRYPTION_KEY
@@ -418,13 +533,21 @@ export async function handleGitHubApprovals(
           ).bind(JSON.stringify({ error: "discord_webhook_changed" }), now, approval.id, user.id).run();
           return json({ error: "discord_webhook_changed", message: "The configured Discord webhook changed after this proposal was created. Ask the agent to create a new proposal." }, 409);
         }
-      } else {
+      } else if (approval.provider === "telegram") {
         telegramBotToken = integrationKey;
         if (await fingerprint(integrationKey) !== payload.tokenFingerprint) {
           await env.DB.prepare(
             "UPDATE agent_action_approvals SET status = 'expired', result_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('pending','failed')"
           ).bind(JSON.stringify({ error: "telegram_bot_changed" }), now, approval.id, user.id).run();
           return json({ error: "telegram_bot_changed", message: "The configured Telegram bot changed after this proposal was created. Ask the agent to create a new proposal." }, 409);
+        }
+      } else {
+        slackBotToken = integrationKey;
+        if (await fingerprint(integrationKey) !== payload.slackTokenFingerprint) {
+          await env.DB.prepare(
+            "UPDATE agent_action_approvals SET status = 'expired', result_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('pending','failed')"
+          ).bind(JSON.stringify({ error: "slack_bot_changed" }), now, approval.id, user.id).run();
+          return json({ error: "slack_bot_changed", message: "The configured Slack bot changed after this proposal was created. Ask the agent to create a new proposal." }, 409);
         }
       }
     } catch {
@@ -439,7 +562,7 @@ export async function handleGitHubApprovals(
   // A stale Discord send has an unknowable delivery outcome. Unlike GitHub's
   // idempotent proposal branch, retrying a webhook POST could publish a duplicate.
   // Close it as unknown instead of reclaiming the execution lease.
-  if ((approval.provider === "discord" || approval.provider === "telegram") && staleExecution) {
+  if ((approval.provider === "discord" || approval.provider === "telegram" || approval.provider === "slack") && staleExecution) {
     const unknownError = approval.provider + "_send_outcome_unknown";
     const markedUnknown = await env.DB.prepare(
       "UPDATE agent_action_approvals SET status = 'unknown', result_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'executing' AND updated_at = ?"
@@ -484,8 +607,10 @@ export async function handleGitHubApprovals(
       );
     } else if (approval.provider === "discord") {
       result = await sendDiscordWebhookMessage(discordWebhookUrl || "", payload.content || "");
-    } else {
+    } else if (approval.provider === "telegram") {
       result = await sendTelegramMessage(telegramBotToken || "", payload.chatId || "", payload.text || "");
+    } else {
+      result = await sendSlackMessage(slackBotToken || "", payload.channelId || "", payload.text || "");
     }
     const completedAt = new Date().toISOString();
     await env.DB.prepare(
@@ -494,8 +619,8 @@ export async function handleGitHubApprovals(
     return json({ ok: true, approvalId: approval.id, status: "executed", result });
   } catch (error) {
     const message = error instanceof Error ? error.message : "approval_execution_failed";
-    const uncertainExternalSend = message === "discord_send_outcome_unknown" || message === "telegram_send_outcome_unknown";
-    const errorCode = message.startsWith("github_") || message.startsWith("discord_") || message.startsWith("telegram_") ? message.split(":")[0] : message.slice(0, 80);
+    const uncertainExternalSend = message === "discord_send_outcome_unknown" || message === "telegram_send_outcome_unknown" || message === "slack_send_outcome_unknown";
+    const errorCode = message.startsWith("github_") || message.startsWith("discord_") || message.startsWith("telegram_") || message.startsWith("slack_") ? message.split(":")[0] : message.slice(0, 80);
     await env.DB.prepare(
       "UPDATE agent_action_approvals SET status = ?, result_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'executing'"
     ).bind(
@@ -511,10 +636,10 @@ export async function handleGitHubApprovals(
     if (message === "github_approval_branch_conflict") {
       return json({ error: "github_approval_branch_conflict", message: "The approval branch already contains different changes. Review it in GitHub before retrying." }, 409);
     }
-    if (message === "discord_send_outcome_unknown" || message === "telegram_send_outcome_unknown") {
+    if (message === "discord_send_outcome_unknown" || message === "telegram_send_outcome_unknown" || message === "slack_send_outcome_unknown") {
       return json({ error: message, message: "The messaging service did not confirm delivery. Check the destination before taking any further action; automatic retry is disabled to avoid duplicates." }, 502);
     }
-    if (message === "discord_rate_limited" || message === "telegram_rate_limited") {
+    if (message === "discord_rate_limited" || message === "telegram_rate_limited" || message === "slack_rate_limited") {
       return json({ error: message, message: "The messaging service rate-limited the send. The message was not accepted; wait before retrying." }, 429);
     }
     if (message.startsWith("discord_send_rejected_")) {
@@ -523,7 +648,9 @@ export async function handleGitHubApprovals(
     if (message === "telegram_send_rejected") {
       return json({ error: "telegram_send_rejected", message: "Telegram rejected the message or chat target. Check the chat ID and bot access before retrying." }, 422);
     }
-    if (approval.provider === "discord" || approval.provider === "telegram") {
+    if (message === "slack_missing_scope") return json({ error: "slack_missing_scope", message: "The Slack bot needs the chat:write scope and must be reinstalled after scope changes." }, 403);
+    if (message.startsWith("slack_send_rejected_")) return json({ error: "slack_send_rejected", message: "Slack rejected the message or channel. Check channel access and the bot's chat:write permission." }, 422);
+    if (approval.provider === "discord" || approval.provider === "telegram" || approval.provider === "slack") {
       return json({ error: approval.provider + "_approval_execution_failed", message: "The messaging service could not send the approved message." }, 502);
     }
     return json({ error: "github_approval_execution_failed", message: "GitHub could not apply the approved proposal. The default branch was not modified; you can review the request and retry if appropriate." }, 502);
