@@ -988,7 +988,7 @@ fun MyAgentsApp(){
   val credentials=response.optJSONObject("credentials")?:response.optJSONObject("providers")?:JSONObject()
   val capabilities=response.optJSONObject("capabilities")?:JSONObject()
   val validations=response.optJSONObject("validations")?:JSONObject()
-  val implemented=setOf("openai","gemini","groq","github","tavily","discord")
+  val implemented=setOf("openai","gemini","groq","github","tavily","discord","telegram")
   status=services.associate{(id,_)->
    val capability=capabilities.optJSONObject(id)
    val validation=validations.optJSONObject(id)
@@ -1077,9 +1077,9 @@ fun MyAgentsApp(){
    }
    AnimatedVisibility(expanded){
     Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
-     OutlinedTextField(secret,{secret=it},Modifier.fillMaxWidth(),label={Text(if(id=="discord")s("رابط Discord Webhook","Discord webhook URL") else if(state.credentialSaved)s("مفتاح جديد للاستبدال","New key to replace") else s("مفتاح API أو رمز وصول","API key / Access token"))},visualTransformation=PasswordVisualTransformation(),singleLine=true)
+     OutlinedTextField(secret,{secret=it},Modifier.fillMaxWidth(),label={Text(if(id=="discord")s("رابط Discord Webhook","Discord webhook URL") else if(id=="telegram")s("Telegram Bot Token","Telegram bot token") else if(state.credentialSaved)s("مفتاح جديد للاستبدال","New key to replace") else s("مفتاح API أو رمز وصول","API key / Access token"))},visualTransformation=PasswordVisualTransformation(),singleLine=true)
      Button({save(secret);secret=""},Modifier.fillMaxWidth(),enabled=!busy&&secret.trim().length>=8){Text(if(state.credentialSaved)s("تحديث المفتاح","UPDATE KEY") else s("حفظ المفتاح","SAVE KEY"))}
-     if(state.credentialSaved&&state.available&&id in setOf("openai","gemini","groq","github","discord")) {
+     if(state.credentialSaved&&state.available&&id in setOf("openai","gemini","groq","github","discord","telegram")) {
       OutlinedButton(validate,Modifier.fillMaxWidth(),enabled=!busy){Text(s("التحقق من صلاحية المفتاح","VALIDATE CREDENTIAL"))}
      }
      if(state.credentialSaved)TextButton(delete,Modifier.fillMaxWidth(),enabled=!busy){Text(s("إزالة المفتاح المحفوظ","REMOVE SAVED KEY"))}
