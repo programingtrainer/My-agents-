@@ -1,0 +1,30 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { AGENTS } from "../src/agents/registry.ts";
+
+test("all configured agents have unique IDs and known capability names", () => {
+  const ids = AGENTS.map((agent) => agent.id);
+  assert.equal(new Set(ids).size, ids.length);
+  const supported = new Set(["web_search", "github_read", "github_propose_changes", "discord_propose_message", "telegram_propose_message", "slack_propose_message", "operations_read"]);
+  for (const agent of AGENTS) {
+    for (const tool of agent.allowedTools) assert.ok(supported.has(tool), agent.id + " has unsupported tool " + tool);
+  }
+});
+
+test("Sarah alone receives read-only operations reporting", () => {
+  const sarah = AGENTS.find((agent) => agent.id === "secretary_sarah");
+  const sayed = AGENTS.find((agent) => agent.id === "chief_sayed");
+  assert.ok(sarah?.allowedTools.includes("operations_read"));
+  assert.ok(!sayed?.allowedTools.includes("operations_read"));
+});
+
+test("write-like tools are proposal tools protected by approval", () => {
+  const writeTools = new Set(["github_propose_changes", "discord_propose_message", "telegram_propose_message", "slack_propose_message"]);
+  for (const agent of AGENTS) {
+    if (agent.allowedTools.some((tool) => writeTools.has(tool))) assert.equal(agent.requiresApproval, true, agent.id);
+  }
+});
+
+test("the agent registry contains seventy configured agents", () => {
+  assert.equal(AGENTS.length, 70);
+});
