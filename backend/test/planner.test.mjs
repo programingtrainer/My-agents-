@@ -16,7 +16,8 @@ test("accepts twelve agents across bounded parallel groups", () => {
 });
 
 test("parses fenced JSON planner output", () => {
-  const plan = parseAgentPlanText("` + "```json" + "\n" + JSON.stringify({ steps: makeSteps(2, () => 0) }) + "\n" + "```" + `", ids);
+  const fenced = "```json\\n" + JSON.stringify({ steps: makeSteps(2, () => 0) }) + "\\n```";
+  const plan = parseAgentPlanText(fenced, ids);
   assert.equal(plan.length, 2);
 });
 
