@@ -77,7 +77,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
         };
         const first = await call(planningPrompt);
         try {
-          const valid = validateAgentPlan(JSON.parse(first.slice(first.indexOf("{"), first.lastIndexOf("}") + 1)), new Set(catalog.map((agent) => agent.id)));
+          const valid = parseAgentPlanText(first, new Set(catalog.map((agent) => agent.id)));
           await this.env.DB?.prepare("UPDATE agent_tasks SET plan_json = ?, status = 'running', updated_at = ? WHERE id = ? AND user_id = ?")
             .bind(JSON.stringify(valid), new Date().toISOString(), taskId, userId).run();
           return valid;
@@ -91,7 +91,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
             "Original request:\n" + planningPrompt
           ].join("\n\n");
           const repaired = await call(repairPrompt);
-          const valid = validateAgentPlan(JSON.parse(repaired.slice(repaired.indexOf("{"), repaired.lastIndexOf("}") + 1)), new Set(catalog.map((agent) => agent.id)));
+          const valid = parseAgentPlanText(repaired, new Set(catalog.map((agent) => agent.id)));
           await this.env.DB?.prepare("UPDATE agent_tasks SET plan_json = ?, status = 'running', updated_at = ? WHERE id = ? AND user_id = ?")
             .bind(JSON.stringify(valid), new Date().toISOString(), taskId, userId).run();
           return valid;
