@@ -786,5 +786,31 @@ export const AGENTS: AgentDefinition[] = [
   }
 ];
 
+// Least-privilege capability profiles: tools are exposed only when the backend
+// implements them. Write-like integrations create approval requests, never direct sends.
+const GROUP_TOOL_PROFILES: Record<string, string[]> = {
+  information: ["web_search"],
+  innovation: ["web_search"],
+  security_research: ["web_search", "github_read"],
+  protection: ["github_read"],
+  security_testing: ["github_read"],
+  defense: ["github_read"],
+  monitoring: ["github_read"],
+  construction: ["github_read", "github_propose_changes"],
+  engineering: ["github_read", "github_propose_changes"],
+  development: ["github_read", "github_propose_changes"],
+  inspection: ["github_read", "github_propose_changes"],
+  modification: ["github_read", "github_propose_changes"],
+  social: ["discord_propose_message", "telegram_propose_message", "slack_propose_message"]
+};
+
+for (const agent of AGENTS) {
+  const profile = GROUP_TOOL_PROFILES[agent.group] || [];
+  agent.allowedTools = [...new Set([...agent.allowedTools, ...profile])];
+}
+
+const secretary = AGENTS.find((agent) => agent.id === "secretary_sarah");
+if (secretary) secretary.allowedTools = [...new Set([...secretary.allowedTools, "operations_read"])];
+
 export const AGENT_COUNT = AGENTS.length;
 export const getAgent = (id: string) => AGENTS.find((agent) => agent.id === id);

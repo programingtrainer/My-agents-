@@ -8,7 +8,6 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
 
-type PlanStep = { agentId: string; objective: string; parallelGroup: number };
 type TaskRow = {
   id: string; title: string; prompt: string; status: string; plan_json: string | null;
   result: string | null; review_json: string | null; created_at: string; updated_at: string;
@@ -36,49 +35,7 @@ async function invokeAgent(request: Request, env: Env, agentId: string, prompt: 
   return { response, data: await response.json() as Record<string, unknown> };
 }
 
-function extractJson(text: string): unknown {
-  const trimmed = text.trim().replace(/^\x60{3}(?:json)?\s*/i, "").replace(/\s*\x60{3}$/i, "");
-  const start = trimmed.indexOf("{");
-  const end = trimmed.lastIndexOf("}");
-  if (start < 0 || end <= start) throw new Error("planner_invalid_json");
-  return JSON.parse(trimmed.slice(start, end + 1)) as unknown;
-}
 
-function validatePlan(value: unknown): PlanStep[] {
-  if (!value || typeof value !== "object") throw new Error("planner_invalid_plan");
-  const steps = (value as { steps?: unknown }).steps;
-  if (!Array.isArray(steps) || steps.length < 1 || steps.length > 3) throw new Error("planner_invalid_steps");
-  const seen = new Set<string>();
-  const parsed = steps.map((raw, index) => {
-    if (!raw || typeof raw !== "object") throw new Error("planner_invalid_step");
-    const item = raw as Record<string, unknown>;
-    const agentId = typeof item.agentId === "string" ? item.agentId : "";
-    const objective = typeof item.objective === "string" ? item.objective.trim() : "";
-    const parallelGroup = item.parallelGroup === undefined ? index : item.parallelGroup;
-    const agent = getAgent(agentId);
-    if (!agent || !agent.enabled || agentId === "chief_sayed" || agentId === "secretary_sarah") {
-      throw new Error("planner_selected_unavailable_agent");
-    }
-    if (!objective || objective.length > 1200 || seen.has(agentId)) throw new Error("planner_invalid_objective");
-    if (!Number.isInteger(parallelGroup) || (parallelGroup as number) < 0 || (parallelGroup as number) > 2) {
-      throw new Error("planner_invalid_parallel_group");
-    }
-    seen.add(agentId);
-    return { agentId, objective, parallelGroup: parallelGroup as number };
-  });
-  const sizes = new Map<number, number>();
-  const order: number[] = [];
-  for (const step of parsed) {
-    sizes.set(step.parallelGroup, (sizes.get(step.parallelGroup) || 0) + 1);
-    if (order[order.length - 1] !== step.parallelGroup) order.push(step.parallelGroup);
-  }
-  if (order.length && order[0] !== 0) throw new Error("planner_parallel_groups_must_start_at_zero");
-  if (order.some((group, index) => index > 0 && group !== order[index - 1] + 1)) {
-    throw new Error("planner_parallel_groups_must_be_contiguous");
-  }
-  if ([...sizes.values()].some((size) => size > 2)) throw new Error("planner_parallel_limit_exceeded");
-  return parsed;
-}
 
 async function getLessons(env: Env, userId: string): Promise<string> {
   if (!env.DB) return "";

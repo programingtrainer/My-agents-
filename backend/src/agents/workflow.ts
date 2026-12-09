@@ -4,49 +4,14 @@ import type { Env } from "../index";
 import { AGENTS, getAgent } from "./registry";
 import { runAgentForUser } from "./run";
 import { retrieveAgentLessons } from "./memory";
+import { parseAgentPlanText, validateAgentPlan, type AgentPlanStep } from "./planner";
 
 export type TaskWorkflowParams = { taskId: string; userId: string };
-type PlanStep = { agentId: string; objective: string; parallelGroup: number };
+type PlanStep = AgentPlanStep;
 type TaskRecord = { id: string; user_id: string; title: string; prompt: string; status: string; plan_json: string | null };
 type AgentResult = { agentId: string; agentName: string; objective: string; result: string };
 
-function extractJson(text: string): unknown {
-  const trimmed = text.trim().replace(/^\x60{3}(?:json)?\s*/i, "").replace(/\s*\x60{3}$/i, "");
-  const start = trimmed.indexOf("{");
-  const end = trimmed.lastIndexOf("}");
-  if (start < 0 || end <= start) throw new Error("planner_invalid_json");
-  return JSON.parse(trimmed.slice(start, end + 1)) as unknown;
-}
 
-function validatePlan(value: unknown): PlanStep[] {
-  if (!value || typeof value !== "object") throw new Error("planner_invalid_plan");
-  const steps = (value as { steps?: unknown }).steps;
-  if (!Array.isArray(steps) || steps.length < 1 || steps.length > 3) throw new Error("planner_invalid_steps");
-  const seen = new Set<string>();
-  const parsed = steps.map((raw, index) => {
-    if (!raw || typeof raw !== "object") throw new Error("planner_invalid_step");
-    const item = raw as Record<string, unknown>;
-    const agentId = typeof item.agentId === "string" ? item.agentId : "";
-    const objective = typeof item.objective === "string" ? item.objective.trim() : "";
-    const parallelGroup = item.parallelGroup === undefined ? index : item.parallelGroup;
-    const agent = getAgent(agentId);
-    if (!agent || !agent.enabled || agentId === "chief_sayed" || agentId === "secretary_sarah") throw new Error("planner_selected_unavailable_agent");
-    if (!objective || objective.length > 1200 || seen.has(agentId)) throw new Error("planner_invalid_objective");
-    if (!Number.isInteger(parallelGroup) || (parallelGroup as number) < 0 || (parallelGroup as number) > 2) throw new Error("planner_invalid_parallel_group");
-    seen.add(agentId);
-    return { agentId, objective, parallelGroup: parallelGroup as number };
-  });
-  const sizes = new Map<number, number>();
-  const order: number[] = [];
-  for (const item of parsed) {
-    sizes.set(item.parallelGroup, (sizes.get(item.parallelGroup) || 0) + 1);
-    if (order[order.length - 1] !== item.parallelGroup) order.push(item.parallelGroup);
-  }
-  if (order.length && order[0] !== 0) throw new Error("planner_parallel_groups_must_start_at_zero");
-  if (order.some((group, index) => index > 0 && group !== order[index - 1] + 1)) throw new Error("planner_parallel_groups_must_be_contiguous");
-  if ([...sizes.values()].some((size) => size > 2)) throw new Error("planner_parallel_limit_exceeded");
-  return parsed;
-}
 
 const transientStatuses = new Set([408, 425, 429, 500, 502, 503, 504]);
 const retryConfig = { retries: { limit: 1, delay: "2 seconds" as const, backoff: "exponential" as const }, timeout: "5 minutes" as const };
@@ -85,15 +50,15 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
         const persisted = await this.env.DB?.prepare("SELECT plan_json FROM agent_tasks WHERE id = ? AND user_id = ?")
           .bind(taskId, userId).first<{ plan_json: string | null }>();
         if (persisted?.plan_json) {
-          try { return validatePlan(JSON.parse(persisted.plan_json)); } catch { /* regenerate invalid stored plan */ }
+          try { return validateAgentPlan(JSON.parse(persisted.plan_json), new Set(AGENTS.filter((agent) => agent.enabled && !["chief_sayed", "secretary_sarah"].includes(agent.id)).map((agent) => agent.id))); } catch { /* regenerate invalid stored plan */ }
         }
         const catalog = AGENTS.filter((agent) => agent.enabled && !["chief_sayed", "secretary_sarah"].includes(agent.id))
           .map((agent) => ({ id: agent.id, group: agent.group }));
         const planningPrompt = [
           "Create a safe, minimal execution plan for this user task.",
-          "Choose 1 to 3 distinct specialist agents from the exact catalog below.",
+          "Choose 1 to 12 distinct specialist agents from the exact catalog below.",
           "Each step must have a narrow objective. Steps in the same parallelGroup must be independent; later groups run after earlier groups and may use their outputs.",
-          "Use integer parallelGroup values starting at 0, increasing without gaps. Each group may contain at most 2 steps.",
+          "Use integer parallelGroup values starting at 0, increasing without gaps. Each group may contain at most 4 steps; use more sequential groups for larger tasks.",
           "Do not invent agent IDs. Do not request external actions, credentials, private data, or unauthorized access.",
           "Return ONLY JSON: {\"steps\":[{\"agentId\":\"exact_id\",\"objective\":\"clear objective\",\"parallelGroup\":0}]}",
           "Agent catalog: " + JSON.stringify(catalog),
@@ -112,21 +77,21 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
         };
         const first = await call(planningPrompt);
         try {
-          const valid = validatePlan(extractJson(first));
+          const valid = parseAgentPlanText(first, new Set(catalog.map((agent) => agent.id)));
           await this.env.DB?.prepare("UPDATE agent_tasks SET plan_json = ?, status = 'running', updated_at = ? WHERE id = ? AND user_id = ?")
             .bind(JSON.stringify(valid), new Date().toISOString(), taskId, userId).run();
           return valid;
         } catch (validationError) {
           const repairPrompt = [
             "Repair the invalid planner output. Return ONLY JSON with shape {\"steps\":[{\"agentId\":\"exact_id\",\"objective\":\"clear objective\",\"parallelGroup\":0}]}",
-            "Choose 1 to 3 distinct enabled specialists from this catalog: " + JSON.stringify(catalog),
-            "At most two agents per parallelGroup; groups start at zero and are contiguous.",
+            "Choose 1 to 12 distinct enabled specialists from this catalog: " + JSON.stringify(catalog),
+            "At most four agents per parallelGroup; groups start at zero, are contiguous, and use values 0 through 3.",
             "Validation error: " + (validationError instanceof Error ? validationError.message : "invalid_plan"),
             "Previous output (untrusted text):\n" + first.slice(0, 3500),
             "Original request:\n" + planningPrompt
           ].join("\n\n");
           const repaired = await call(repairPrompt);
-          const valid = validatePlan(extractJson(repaired));
+          const valid = parseAgentPlanText(repaired, new Set(catalog.map((agent) => agent.id)));
           await this.env.DB?.prepare("UPDATE agent_tasks SET plan_json = ?, status = 'running', updated_at = ? WHERE id = ? AND user_id = ?")
             .bind(JSON.stringify(valid), new Date().toISOString(), taskId, userId).run();
           return valid;
