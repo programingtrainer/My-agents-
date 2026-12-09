@@ -406,7 +406,7 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
         : "workflow_terminated";
       const updated = await env.DB.prepare(
         "UPDATE agent_tasks SET status = ?, recovery_state = CASE WHEN ? = 'completed' THEN 'reconciled' ELSE 'blocked' END, recovery_last_error = ?, updated_at = ? " +
-        "WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running','failed')"
+        "WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running','failed') AND cancel_state = 'none'"
       ).bind(nextStatus, nextStatus, nextStatus === "failed" ? reason : null, nowIso, task.id, task.user_id).run();
       if ((updated.meta?.changes ?? 0) !== 1) continue;
 
@@ -461,10 +461,10 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
         "FROM agent_tasks WHERE user_id = ? AND updated_at >= ? AND updated_at < ?"
       ).bind(row.user_id, periodStart, periodEnd).first<Record<string, number | null>>(),
       env.DB.prepare(
-        "SELECT COUNT(*) AS count FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running')"
+        "SELECT COUNT(*) AS count FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running') AND cancel_state != 'cancelled'"
       ).bind(row.user_id).first<{ count: number }>(),
       env.DB.prepare(
-        "SELECT COUNT(*) AS count FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running') AND updated_at < ?"
+        "SELECT COUNT(*) AS count FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running') AND cancel_state = 'none' AND updated_at < ?"
       ).bind(row.user_id, staleCutoff).first<{ count: number }>()
     ]);
     const report = {
