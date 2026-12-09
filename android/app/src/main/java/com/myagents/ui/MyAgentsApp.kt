@@ -58,7 +58,7 @@ private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, INTEGRATIONS, ROUTER,
 private data class Agent(val id:String,val name:String,val group:String,val center:String,val approval:Boolean)
 private data class AgentGroup(val id:String,val agentCount:Int,val agents:List<Pair<String,String>>)
 private data class ApprovalFile(val path:String,val content:String)
-private data class GitHubApproval(val id:String,val agentId:String,val provider:String,val actionType:String,val repository:String,val summary:String,val commitMessage:String,val messageContent:String,val files:List<ApprovalFile>,val status:String,val branchUrl:String?,val commitSha:String?,val messageId:String?,val expiresAt:String)
+private data class AgentApproval(val id:String,val agentId:String,val provider:String,val actionType:String,val repository:String,val summary:String,val commitMessage:String,val messageContent:String,val files:List<ApprovalFile>,val status:String,val branchUrl:String?,val commitSha:String?,val messageId:String?,val expiresAt:String)
 private data class GroupMessage(val id:String,val role:String,val agentId:String?,val content:String)
 private data class ChatMessage(val id:String,val role:String,val content:String,val provider:String?=null,val model:String?=null,val pending:Boolean=false,val failed:Boolean=false)
 private data class LocalAttachment(val uri:Uri,val name:String,val mimeType:String?)
@@ -187,7 +187,7 @@ fun MyAgentsApp(){
       AppScreen.INTEGRATIONS -> Integrations(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.ROUTER -> Router(token.orEmpty(),null){screen=AppScreen.DASHBOARD}
       AppScreen.GITHUB_REPO -> GitHubRepositoryScreen(token.orEmpty()){screen=AppScreen.DASHBOARD}
-      AppScreen.APPROVALS -> GitHubApprovalCenter(token.orEmpty()){screen=AppScreen.DASHBOARD}
+      AppScreen.APPROVALS -> AgentApprovalCenter(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.TASKS -> TaskCommandScreen(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.OPERATIONS -> OperationsReportScreen(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.GROUPS -> AgentGroupDirectory(token.orEmpty(),{screen=AppScreen.DASHBOARD}){selectedGroup=it;screen=AppScreen.GROUP_CHAT}
@@ -202,9 +202,9 @@ fun MyAgentsApp(){
  }
 }
 
-@Composable private fun GitHubApprovalCenter(token:String,back:()->Unit){
+@Composable private fun AgentApprovalCenter(token:String,back:()->Unit){
  val scope=rememberCoroutineScope()
- var approvals by remember{mutableStateOf<List<GitHubApproval>>(emptyList())}
+ var approvals by remember{mutableStateOf<List<AgentApproval>>(emptyList())}
  var loading by remember{mutableStateOf(true)}
  var busyId by remember{mutableStateOf<String?>(null)}
  var note by remember{mutableStateOf<String?>(null)}
@@ -221,7 +221,7 @@ fun MyAgentsApp(){
      ApprovalFile(file.optString("path"),file.optString("content"))
     }
     val result=item.optJSONObject("result")
-    GitHubApproval(
+    AgentApproval(
      item.optString("id"),item.optString("agentId"),item.optString("provider"),item.optString("actionType"),
      item.optString("repository"),item.optString("summary"),item.optString("commitMessage"),
      item.optString("messageContent"),files,item.optString("status"),
