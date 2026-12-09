@@ -108,7 +108,7 @@ private suspend fun buildInlineTaskAttachmentContext(context:Context, displayTex
  }
  val visiblePrompt=displayText+"\n[Attached text files: "+parts.joinToString(", "){it.first.take(100)}+"]"
  if(visiblePrompt.length>5000)throw IllegalArgumentException("Task description and attachment names exceed the 5,000-character limit.")
- if(displayText.length+attachmentContext.length>8000)throw IllegalArgumentException("Task plus attachments exceeds the 8,000-character limit.")
+ if(visiblePrompt.length+attachmentContext.length>8000)throw IllegalArgumentException("Task plus attachments exceeds the 8,000-character limit.")
  return attachmentContext to visiblePrompt
 }
 private data class RepoSourceFile(val name:String,val content:String)
