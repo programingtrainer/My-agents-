@@ -809,5 +809,8 @@ for (const agent of AGENTS) {
   agent.allowedTools = [...new Set([...agent.allowedTools, ...profile])];
 }
 
+const secretary = AGENTS.find((agent) => agent.id === "secretary_sarah");
+if (secretary) secretary.allowedTools = [...new Set([...secretary.allowedTools, "operations_read"])];
+
 export const AGENT_COUNT = AGENTS.length;
 export const getAgent = (id: string) => AGENTS.find((agent) => agent.id === id);
