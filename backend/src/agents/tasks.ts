@@ -237,7 +237,7 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
   const taskMatch = /^\/v1\/tasks\/([a-f0-9-]+)$/.exec(pathname);
   if (taskMatch && request.method === "GET") {
     const task = await env.DB.prepare(
-      "SELECT id, title, prompt, status, retry_of_task_id, plan_json, result, review_json, created_at, updated_at FROM agent_tasks WHERE id = ? AND user_id = ?"
+      "SELECT id, title, prompt, status, retry_of_task_id, plan_json, result, review_json, created_at, updated_at, recovery_attempt_count, recovery_state, recovery_last_at, recovery_last_error FROM agent_tasks WHERE id = ? AND user_id = ?"
     ).bind(taskMatch[1], user.id).first<TaskRow>();
     if (!task) return json({ error: "Task not found" }, 404);
     const steps = await env.DB.prepare(
