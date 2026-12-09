@@ -81,7 +81,7 @@ export async function handleAgentGroups(request: Request, env: Env, pathname: st
   try { body = await request.json() as Record<string, unknown>; }
   catch { return json({ error: "Invalid JSON body" }, 400); }
   const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
-  const displayPrompt = typeof body.displayPrompt === "string" ? body.displayPrompt.trim().slice(0, 2000) : prompt.slice(0, 2000);
+  const displayPrompt = typeof body.displayPrompt === "string" ? body.displayPrompt.trim().slice(0, 2000) : prompt;
   if (!prompt || prompt.length > 8000) return json({ error: "Enter a message between 1 and 8000 characters" }, 400);
 
   const commandAgent = groupAgents
