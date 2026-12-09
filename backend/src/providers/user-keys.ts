@@ -73,7 +73,12 @@ export async function handleUserProviderKeys(
           "user-agent": "MY-AGENTS-Credential-Validator"
         };
       } else if (provider === "discord") {
-        const webhook = new URL(key);
+        let webhook: URL;
+        try { webhook = new URL(key); }
+        catch {
+          await persistValidation("rejected");
+          return json({ ok: false, provider, validation: "rejected", message: "Use a valid Discord webhook URL." }, 422);
+        }
         if (
           webhook.protocol !== "https:" ||
           !["discord.com", "discordapp.com"].includes(webhook.hostname) ||
