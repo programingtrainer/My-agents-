@@ -54,9 +54,11 @@ import kotlinx.coroutines.delay
 import org.json.JSONObject
 import org.json.JSONArray
 
-private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, INTEGRATIONS, ROUTER, GITHUB_REPO, TASKS, OPERATIONS, GROUPS, GROUP_CHAT, MEMORY, AGENTS, CHAT }
+private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, INTEGRATIONS, ROUTER, GITHUB_REPO, APPROVALS, TASKS, OPERATIONS, GROUPS, GROUP_CHAT, MEMORY, AGENTS, CHAT }
 private data class Agent(val id:String,val name:String,val group:String,val center:String,val approval:Boolean)
 private data class AgentGroup(val id:String,val agentCount:Int,val agents:List<Pair<String,String>>)
+private data class ApprovalFile(val path:String,val content:String)
+private data class GitHubApproval(val id:String,val agentId:String,val repository:String,val summary:String,val commitMessage:String,val files:List<ApprovalFile>,val status:String,val branchUrl:String?,val commitSha:String?,val expiresAt:String)
 private data class GroupMessage(val id:String,val role:String,val agentId:String?,val content:String)
 private data class ChatMessage(val id:String,val role:String,val content:String,val provider:String?=null,val model:String?=null,val pending:Boolean=false,val failed:Boolean=false)
 private data class LocalAttachment(val uri:Uri,val name:String,val mimeType:String?)
@@ -179,12 +181,13 @@ fun MyAgentsApp(){
        try{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(BuildConfig.API_BASE_URL.trimEnd('/')+"/")))}catch(_:Exception){message=s("تعذر فتح الموقع","Could not open website")}
       },{screen=AppScreen.PASSCODE})
       AppScreen.PASSCODE -> PasscodePanel(busy,message,{authenticate("/v1/boss-passcode/login",JSONObject().put("passcode",it))},{screen=AppScreen.LOGIN})
-      AppScreen.DASHBOARD -> Dashboard(agents,{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.ROUTER},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.TASKS},{screen=AppScreen.OPERATIONS},{screen=AppScreen.GROUPS},{screen=AppScreen.MEMORY},{screen=AppScreen.AGENTS},{selectedAgent=it;screen=AppScreen.CHAT},{
+      AppScreen.DASHBOARD -> Dashboard(agents,{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.ROUTER},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.APPROVALS},{screen=AppScreen.TASKS},{screen=AppScreen.OPERATIONS},{screen=AppScreen.GROUPS},{screen=AppScreen.MEMORY},{screen=AppScreen.AGENTS},{selectedAgent=it;screen=AppScreen.CHAT},{
        scope.launch{try{token?.let{ApiClient.request("POST","/v1/auth/logout",token=it)}}catch(_:Exception){};SessionStore.clear(context);token=null;screen=AppScreen.LOGIN}
       })
       AppScreen.INTEGRATIONS -> Integrations(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.ROUTER -> Router(token.orEmpty(),null){screen=AppScreen.DASHBOARD}
       AppScreen.GITHUB_REPO -> GitHubRepositoryScreen(token.orEmpty()){screen=AppScreen.DASHBOARD}
+      AppScreen.APPROVALS -> GitHubApprovalCenter(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.TASKS -> TaskCommandScreen(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.OPERATIONS -> OperationsReportScreen(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.GROUPS -> AgentGroupDirectory(token.orEmpty(),{screen=AppScreen.DASHBOARD}){selectedGroup=it;screen=AppScreen.GROUP_CHAT}
@@ -192,6 +195,107 @@ fun MyAgentsApp(){
       AppScreen.MEMORY -> AgentMemoryScreen(token.orEmpty(),agents){screen=AppScreen.DASHBOARD}
       AppScreen.AGENTS -> AgentDirectory(agents,{screen=AppScreen.DASHBOARD}){selectedAgent=it;screen=AppScreen.CHAT}
       AppScreen.CHAT -> selectedAgent?.let{AgentChat(it,token.orEmpty()){screen=AppScreen.AGENTS}}?:run{screen=AppScreen.AGENTS}
+     }
+    }
+   }
+  }
+ }
+}
+
+@Composable private fun GitHubApprovalCenter(token:String,back:()->Unit){
+ val scope=rememberCoroutineScope()
+ var approvals by remember{mutableStateOf<List<GitHubApproval>>(emptyList())}
+ var loading by remember{mutableStateOf(true)}
+ var busyId by remember{mutableStateOf<String?>(null)}
+ var note by remember{mutableStateOf<String?>(null)}
+ suspend fun refresh(){
+  loading=true
+  try{
+   val response=ApiClient.request("GET","/v1/approvals",token=token)
+   val array=response.optJSONArray("approvals")
+   approvals=(0 until (array?.length()?:0)).mapNotNull{i->
+    val item=array?.optJSONObject(i)?:return@mapNotNull null
+    val fileArray=item.optJSONArray("files")
+    val files=(0 until (fileArray?.length()?:0)).mapNotNull{j->
+     val file=fileArray?.optJSONObject(j)?:return@mapNotNull null
+     ApprovalFile(file.optString("path"),file.optString("content"))
+    }
+    val result=item.optJSONObject("result")
+    GitHubApproval(
+     item.optString("id"),item.optString("agentId"),item.optString("repository"),
+     item.optString("summary"),item.optString("commitMessage"),files,
+     item.optString("status"),result?.optString("branchUrl")?.takeIf{it.isNotBlank()&&it!="null"},
+     result?.optString("commitSha")?.takeIf{it.isNotBlank()&&it!="null"},item.optString("expiresAt")
+    )
+   }
+  }catch(e:Exception){note=e.message?:s("تعذر تحميل الموافقات","Could not load approvals")}
+  loading=false
+ }
+ LaunchedEffect(token){refresh()}
+ fun decide(id:String,decision:String){scope.launch{
+  busyId=id
+  try{
+   val result=ApiClient.request("POST","/v1/approvals/$id/decision",JSONObject().put("decision",decision),token)
+   if(decision=="approve"){
+    val output=result.optJSONObject("result")
+    note=s("تم إنشاء فرع مستقل في GitHub: ","Created a separate GitHub branch: ")+(output?.optString("branch")?:"")
+   }else note=s("تم رفض التعديل المقترح. لم يتم تغيير المستودع.","Proposal rejected. The repository was not changed.")
+   refresh()
+  }catch(e:Exception){
+   note=e.message?:s("تعذر تنفيذ القرار","Could not process decision")
+   try{refresh()}catch(_:Exception){}
+  }
+  busyId=null
+ }}
+ Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  PageHeader(s("موافقات تعديلات GitHub","GITHUB CHANGE APPROVALS"),back)
+  Text(s("الوكلاء لا يكتبون في المستودع مباشرة. راجع محتوى كل ملف؛ قد ينشئ أو يستبدل ملفًا بالمسار نفسه. الموافقة تنشئ فرعًا مستقلًا فقط ولا تدمج إلى main.","Agents cannot write directly to your repository. Review every file; a proposal may create or replace a file at the same path. Approval creates a separate branch and never merges into main."),color=muted,style=MaterialTheme.typography.bodySmall)
+  if(note!=null)Surface(color=Color(0xFF172B3D),shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()){
+   Text(note!!,Modifier.padding(11.dp),color=cyan,style=MaterialTheme.typography.bodySmall)
+  }
+  if(loading)Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){CircularProgressIndicator(color=cyan)}
+  else if(approvals.isEmpty())Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){
+   Text(s("لا توجد طلبات تعديل حتى الآن.","There are no change proposals yet."),color=muted)
+  }else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(bottom=10.dp)){
+   items(approvals,key={it.id}){approval->
+    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(17.dp),elevation=CardDefaults.cardElevation(defaultElevation=3.dp)){
+     Column(Modifier.fillMaxWidth().padding(13.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+       Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+        Text(approval.repository,color=cyan,fontWeight=FontWeight.Bold)
+        Text(approval.summary,color=Color.White,style=MaterialTheme.typography.bodyMedium)
+        Text(approval.agentId+" • "+approval.files.size+" "+s("ملف","files"),color=muted,style=MaterialTheme.typography.labelSmall)
+       }
+       Text(approval.status.uppercase(),color=when(approval.status){"pending"->Color(0xFFFFC46B);"executed"->green;"rejected"->muted;"failed"->Color(0xFFFF8A80);else->cyan},style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+      }
+      Text(s("رسالة الـCommit: ","Commit message: ")+approval.commitMessage,color=muted,style=MaterialTheme.typography.bodySmall)
+      approval.files.forEach{file->
+       var showFull by remember(approval.id,file.path){mutableStateOf(false)}
+       Surface(color=Color(0xFF0B1422),shape=RoundedCornerShape(10.dp),modifier=Modifier.fillMaxWidth()){
+        Column(Modifier.padding(9.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+         Text(file.path,color=cyan,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.SemiBold)
+         Text(if(showFull)file.content else file.content.lines().take(8).joinToString("\n")+(if(file.content.lines().size>8)"\n…" else ""),color=Color(0xFFD5E1EF),style=MaterialTheme.typography.bodySmall)
+         if(file.content.lines().size>8)TextButton({showFull=!showFull}){Text(if(showFull)s("إخفاء التفاصيل","COLLAPSE") else s("عرض الملف كاملًا","SHOW FULL FILE"),color=cyan)}
+        }
+       }
+      }
+      if(approval.status=="executed"){
+       approval.branchUrl?.let{Text(it,color=green,style=MaterialTheme.typography.bodySmall)}
+       approval.commitSha?.let{Text("Commit: "+it,color=muted,style=MaterialTheme.typography.labelSmall)}
+       Text(s("تم إنشاء التعديلات على فرع منفصل. لم يتم الدمج إلى الفرع الرئيسي.","Changes were committed to a separate branch. Nothing was merged into the default branch."),color=green,style=MaterialTheme.typography.bodySmall)
+      }
+      if(approval.status=="pending"||approval.status=="failed"){
+       Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        Button({decide(approval.id,"approve")},Modifier.weight(1f),enabled=busyId!=approval.id,shape=RoundedCornerShape(11.dp)){
+         Text(if(approval.status=="failed")s("إعادة المحاولة","RETRY") else s("موافقة وتنفيذ","APPROVE & COMMIT"))
+        }
+        OutlinedButton({decide(approval.id,"reject")},Modifier.weight(1f),enabled=busyId!=approval.id&&approval.status=="pending",shape=RoundedCornerShape(11.dp)){
+         Text(s("رفض","REJECT"))
+        }
+       }
+      }
+      if(approval.status=="executing")Text(s("جارٍ تنفيذ الموافقة...","Approval is being processed..."),color=cyan,style=MaterialTheme.typography.bodySmall)
+      if(approval.status=="expired")Text(s("انتهت صلاحية الطلب.","This request has expired."),color=muted,style=MaterialTheme.typography.bodySmall)
      }
     }
    }
@@ -286,7 +390,7 @@ fun MyAgentsApp(){
   Button({submit(code)},Modifier.fillMaxWidth().height(50.dp),enabled=!busy&&code.isNotBlank()){Text(s("دخول","CONTINUE"))}
  }
 }
-@Composable private fun Dashboard(agents:List<Agent>,integrations:()->Unit,router:()->Unit,github:()->Unit,tasks:()->Unit,operations:()->Unit,groups:()->Unit,memory:()->Unit,directory:()->Unit,openAgent:(Agent)->Unit,logout:()->Unit){
+@Composable private fun Dashboard(agents:List<Agent>,integrations:()->Unit,router:()->Unit,github:()->Unit,approvals:()->Unit,tasks:()->Unit,operations:()->Unit,groups:()->Unit,memory:()->Unit,directory:()->Unit,openAgent:(Agent)->Unit,logout:()->Unit){
  val sayed=agents.find{it.id=="chief_sayed"}
  val sarah=agents.find{it.id=="secretary_sarah"}
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -337,6 +441,7 @@ fun MyAgentsApp(){
    ActionTile(s("راوتر الذكاء","AI ROUTER"),s("اختيار المزوّد","Choose provider"),Modifier.weight(1f),router)
   }
   ActionTile(s("مستودعات GitHub","GITHUB REPOSITORIES"),s("إنشاء مستودع ورفع ملفات المشروع","Create a repository for project files"),Modifier.fillMaxWidth(),github)
+  ActionTile(s("موافقات تعديلات الوكلاء","AGENT CHANGE APPROVALS"),s("راجع التعديلات المقترحة قبل رفعها إلى GitHub","Review proposed changes before they are committed to GitHub"),Modifier.fillMaxWidth(),approvals)
   ActionTile(s("مركز المهام الذكي","MULTI-AGENT TASK CENTER"),s("سيد يخطط ويوزع المهمة ويتابع نتائج الوكلاء","Sayed plans, delegates and combines agent results"),Modifier.fillMaxWidth(),tasks)
   ActionTile(s("مركز التقارير والمراقبة","OPERATIONS & REPORTS"),s("تقارير ساعة بساعة وتنبيهات المهام المتوقفة","Hourly activity reports and stalled-task alerts"),Modifier.fillMaxWidth(),operations)
   ActionTile(s("محادثات المجموعات","AGENT GROUP CHATS"),s("تحدث مع الفريق أو وجّه الأمر لوكيل بالاسم","Talk to a team or address an agent by name"),Modifier.fillMaxWidth(),groups)

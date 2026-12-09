@@ -10,7 +10,7 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
   headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" }
 });
 
-async function github(token: string, path: string, method = "GET", body?: unknown): Promise<Record<string, unknown>> {
+export async function github(token: string, path: string, method = "GET", body?: unknown): Promise<Record<string, unknown>> {
   const response = await fetch("https://api.github.com" + path, {
     method,
     headers: {
@@ -36,7 +36,7 @@ function validRepoName(value: unknown): value is string {
   return typeof value === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/.test(value) && !value.endsWith(".git");
 }
 
-function validateFiles(value: unknown): GitHubFile[] {
+export function validateFiles(value: unknown): GitHubFile[] {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length > 50) throw new Error("files must be an array with at most 50 text files");
   let total = 0;
@@ -67,7 +67,7 @@ function validateFiles(value: unknown): GitHubFile[] {
   });
 }
 
-async function commitFiles(token: string, owner: string, repo: string, branch: string, files: GitHubFile[]): Promise<string | null> {
+export async function commitFiles(token: string, owner: string, repo: string, branch: string, files: GitHubFile[], commitMessage = "Add project files from MY AGENTS"): Promise<string | null> {
   if (!files.length) return null;
   const ref = await github(token, `/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(branch)}`);
   const refObject = ref.object as Record<string, unknown> | undefined;
@@ -92,7 +92,7 @@ async function commitFiles(token: string, owner: string, repo: string, branch: s
   const treeSha = String(tree.sha || "");
   if (!treeSha) throw new Error("GitHub did not return the new tree");
   const commit = await github(token, `/repos/${owner}/${repo}/git/commits`, "POST", {
-    message: "Add project files from MY AGENTS",
+    message: commitMessage,
     tree: treeSha,
     parents: [parentSha]
   });
@@ -103,6 +103,66 @@ async function commitFiles(token: string, owner: string, repo: string, branch: s
     force: false
   });
   return commitSha;
+}
+
+export async function commitApprovedGitHubFiles(
+  token: string,
+  owner: string,
+  repo: string,
+  files: GitHubFile[],
+  commitMessage: string,
+  approvalId: string
+): Promise<{ branch: string; commitSha: string; branchUrl: string }> {
+  const repository = await github(token, `/repos/${owner}/${repo}`);
+  const permissions = repository.permissions as Record<string, unknown> | undefined;
+  if (permissions?.push !== true) throw new Error("github_write_permission_required");
+  const defaultBranch = String(repository.default_branch || "main");
+  const baseRef = await github(token, `/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(defaultBranch)}`);
+  const baseObject = baseRef.object as Record<string, unknown> | undefined;
+  const baseSha = String(baseObject?.sha || "");
+  if (!baseSha) throw new Error("github_base_branch_unavailable");
+
+  const branch = "my-agents-approval-" + approvalId.replace(/-/g, "").slice(0, 12);
+  const marker = "MY-AGENTS-APPROVAL:" + approvalId;
+  let branchSha = "";
+  try {
+    const createdRef = await github(token, `/repos/${owner}/${repo}/git/refs`, "POST", {
+      ref: "refs/heads/" + branch,
+      sha: baseSha
+    });
+    const object = createdRef.object as Record<string, unknown> | undefined;
+    branchSha = String(object?.sha || "");
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (!message.startsWith("github_422:")) throw error;
+    const existingRef = await github(token, `/repos/${owner}/${repo}/git/ref/heads/${branch}`);
+    const object = existingRef.object as Record<string, unknown> | undefined;
+    branchSha = String(object?.sha || "");
+  }
+  if (!branchSha) throw new Error("github_approval_branch_unavailable");
+
+  if (branchSha !== baseSha) {
+    const existingCommit = await github(token, `/repos/${owner}/${repo}/git/commits/${branchSha}`);
+    if (typeof existingCommit.message === "string" && existingCommit.message.includes(marker)) {
+      return {
+        branch,
+        commitSha: branchSha,
+        branchUrl: `https://github.com/${owner}/${repo}/tree/${branch}`
+      };
+    }
+    throw new Error("github_approval_branch_conflict");
+  }
+
+  const commitSha = await commitFiles(
+    token, owner, repo, branch, files,
+    commitMessage.slice(0, 180) + "\n\n" + marker
+  );
+  if (!commitSha) throw new Error("github_approval_commit_missing");
+  return {
+    branch,
+    commitSha,
+    branchUrl: `https://github.com/${owner}/${repo}/tree/${branch}`
+  };
 }
 
 export async function handleGitHubRepositories(request: Request, env: Env, pathname: string): Promise<Response | null> {

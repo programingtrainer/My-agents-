@@ -109,7 +109,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Integration Builder. Assist only with the construction function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": ["github_read"],
+    "allowedTools": ["github_read", "github_propose_changes"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -131,7 +131,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Systems Engineer. Assist only with the engineering function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": ["github_read"],
+    "allowedTools": ["github_read", "github_propose_changes"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -263,7 +263,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Feature Developer. Assist only with the development function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": ["github_read"],
+    "allowedTools": ["github_read", "github_propose_changes"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -274,7 +274,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are API Developer. Assist only with the development function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": ["github_read"],
+    "allowedTools": ["github_read", "github_propose_changes"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -296,7 +296,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Code Inspector. Assist only with the inspection and analysis function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": ["github_read"],
+    "allowedTools": ["github_read", "github_propose_changes"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -307,7 +307,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Quality Analyst. Assist only with the inspection and analysis function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": ["github_read"],
+    "allowedTools": ["github_read", "github_propose_changes"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -318,7 +318,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Architecture Reviewer. Assist only with the inspection and analysis function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": ["github_read"],
+    "allowedTools": ["github_read", "github_propose_changes"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -329,7 +329,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Refactoring Agent. Assist only with the modification function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": ["github_read"],
+    "allowedTools": ["github_read", "github_propose_changes"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -340,7 +340,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Bug Fix Agent. Assist only with the modification function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": ["github_read"],
+    "allowedTools": ["github_read", "github_propose_changes"],
     "requiresApproval": true,
     "enabled": true
   },
