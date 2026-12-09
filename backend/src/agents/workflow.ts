@@ -66,7 +66,7 @@ async function persistTaskCancelled(env: Env, taskId: string, userId: string): P
   await env.DB.batch([
     env.DB.prepare(
       "UPDATE agent_tasks SET cancel_state = 'cancelled', cancelled_at = COALESCE(cancelled_at, ?), cancel_reason = COALESCE(cancel_reason, 'user_requested'), updated_at = ? " +
-      "WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running') AND cancel_state = 'requested'
+      "WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running') AND cancel_state = 'requested'"
     ).bind(now, now, taskId, userId),
     env.DB.prepare("DELETE FROM agent_task_context WHERE task_id = ? AND user_id = ?").bind(taskId, userId)
   ]);
