@@ -235,6 +235,49 @@ function buildHourlyPdfBase64(report: {
   return btoa(document);
 }
 
+async function finalizePendingCancellation(
+  env: Env,
+  task: { id: string; user_id: string; status: string; updated_at: string; result: string | null; plan_json: string | null; recovery_attempt_count: number; recovery_state: string },
+  nowIso: string
+): Promise<void> {
+  await env.DB?.batch([
+    env.DB!.prepare(
+      "UPDATE agent_tasks SET status = 'cancelled', cancelled_at = COALESCE(cancelled_at, ?), cancel_reason = COALESCE(cancel_reason, 'user_requested'), updated_at = ? " +
+      "WHERE id = ? AND user_id = ? AND status = 'cancelling'"
+    ).bind(nowIso, nowIso, task.id, task.user_id),
+    env.DB!.prepare(
+      "UPDATE agent_task_steps SET status = 'cancelled', error = 'task_cancelled_by_user', updated_at = ? " +
+      "WHERE task_id = ? AND user_id = ? AND status IN ('pending','running')"
+    ).bind(nowIso, task.id, task.user_id),
+    env.DB!.prepare("DELETE FROM agent_task_context WHERE task_id = ? AND user_id = ?").bind(task.id, task.user_id)
+  ]);
+  await recordRecoveryEvent(env, task, "task_cancelled", { reason: "user_requested" }, nowIso);
+}
+
+async function reconcileCancellationRace(
+  env: Env,
+  task: { id: string; user_id: string; status: string; updated_at: string; result: string | null; plan_json: string | null; recovery_attempt_count: number; recovery_state: string },
+  workflowStatus: "complete" | "errored",
+  nowIso: string
+): Promise<void> {
+  const status = workflowStatus === "complete" && task.result ? "completed" : "failed";
+  await env.DB?.prepare(
+    "UPDATE agent_tasks SET status = ?, cancel_requested_at = NULL, cancel_reason = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'cancelling'"
+  ).bind(status, "workflow_" + workflowStatus + "_before_termination", nowIso, task.id, task.user_id).run();
+  if (status === "failed") {
+    await env.DB?.prepare(
+      "UPDATE agent_task_steps SET status = 'failed', error = 'workflow_ended_before_cancellation', updated_at = ? " +
+      "WHERE task_id = ? AND user_id = ? AND status IN ('pending','running')"
+    ).bind(nowIso, task.id, task.user_id).run();
+  }
+  await env.DB?.prepare("DELETE FROM agent_task_context WHERE task_id = ? AND user_id = ?")
+    .bind(task.id, task.user_id).run();
+  await recordRecoveryEvent(env, task, "task_cancellation_too_late", {
+    workflowStatus,
+    taskStatus: status
+  }, nowIso);
+}
+
 export async function runScheduledOperations(env: Env, scheduledAt: number, makeHourlyReport: boolean): Promise<void> {
   if (!env.DB) throw new Error("operations_database_unavailable");
   const now = new Date(scheduledAt);
@@ -270,6 +313,38 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
       "DELETE FROM agent_action_approvals WHERE status IN ('executed','rejected','failed','expired','unknown') AND updated_at < ?"
     ).bind(approvalRetentionCutoff)
   ]);
+
+  const pendingCancellations = await env.DB.prepare(
+    "SELECT id, user_id, status, updated_at, result, plan_json, recovery_attempt_count, recovery_state FROM agent_tasks " +
+    "WHERE status = 'cancelling' AND cancel_requested_at IS NOT NULL ORDER BY cancel_requested_at LIMIT 100"
+  ).all<StaleTask>();
+
+  for (const task of pendingCancellations.results || []) {
+    if (!env.TASK_WORKFLOW) continue;
+    try {
+      const instance = await env.TASK_WORKFLOW.get(task.id);
+      const workflowState = await instance.status();
+      if (workflowState.status === "complete" || workflowState.status === "errored") {
+        await reconcileCancellationRace(env, task, workflowState.status, nowIso);
+        continue;
+      }
+      if (workflowState.status === "terminated") {
+        await finalizePendingCancellation(env, task, nowIso);
+        continue;
+      }
+      if (["queued", "running", "paused", "waiting", "waitingForPause", "rollingBack"].includes(workflowState.status)) {
+        await instance.terminate();
+        await finalizePendingCancellation(env, task, new Date().toISOString());
+      }
+    } catch (error) {
+      // Keep the cancellation request durable. The Workflow checks the D1 marker
+      // before each phase, and this cron will retry termination on the next tick.
+      console.warn("Could not finish pending task cancellation", {
+        taskId: task.id,
+        reason: error instanceof Error ? error.message.slice(0, 120) : "workflow_cancel_unavailable"
+      });
+    }
+  }
 
   // Reconcile long-running tasks and safely restart only errored Workflow instances.
   const recoveryCutoff = new Date(scheduledAt - RECOVERY_COOLDOWN_MS).toISOString();
