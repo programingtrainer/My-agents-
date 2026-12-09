@@ -65,7 +65,7 @@ export function rankAgentMemoryRows(rows: MemoryRow[], prompt: string, nowMs = D
 }
 
 export function rankAgentLessonRows(
-  rows: Array<{ id: string; lesson: string; sentiment: string; tags: string; confidence: number; created_at: string }>,
+  rows: Array<{ id: string; scope_type: string; scope_id: string; lesson: string; sentiment: string; tags: string; confidence: number; created_at: string }>,
   prompt: string,
   nowMs = Date.now()
 ) {
