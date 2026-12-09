@@ -9,8 +9,9 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
 });
 
 type ApprovalPayload = {
-  commitMessage: string;
-  files: Array<{ path: string; content: string }>;
+  commitMessage?: string;
+  files?: Array<{ path: string; content: string }>;
+  content?: string;
 };
 
 export async function createGitHubApproval(
@@ -69,6 +70,84 @@ export async function createGitHubApproval(
   };
 }
 
+export async function createDiscordApproval(
+  env: Env,
+  userId: string,
+  agentId: string,
+  args: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  if (!env.DB) throw new Error("approval_storage_unavailable");
+  const credential = await env.DB.prepare(
+    "SELECT validation_status FROM user_integrations WHERE user_id = ? AND provider = 'discord'"
+  ).bind(userId).first<{ validation_status: string }>();
+  if (!credential) throw new Error("missing_discord_key");
+  if (credential.validation_status !== "valid") throw new Error("discord_webhook_not_validated");
+
+  const message = typeof args.content === "string" ? args.content.trim() : "";
+  if (!message || message.length > 2000) throw new Error("invalid_discord_message");
+  const summary = typeof args.summary === "string"
+    ? args.summary.replace(/[\\u0000-\\u001f\\u007f]/g, " ").trim().slice(0, 180)
+    : "Discord message proposal";
+  const id = crypto.randomUUID();
+  const now = new Date();
+  const createdAt = now.toISOString();
+  const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
+  const payload: ApprovalPayload = { content: message };
+  await env.DB.prepare(
+    "INSERT INTO agent_action_approvals (id, user_id, agent_id, provider, action_type, repository, summary, payload_json, status, created_at, updated_at, expires_at) VALUES (?, ?, ?, 'discord', 'send_message', 'Discord webhook', ?, ?, 'pending', ?, ?, ?)"
+  ).bind(id, userId, agentId, summary || "Discord message proposal", JSON.stringify(payload), createdAt, createdAt, expiresAt).run();
+
+  return {
+    approvalId: id,
+    status: "pending_approval",
+    provider: "discord",
+    summary,
+    messageLength: message.length,
+    expiresAt,
+    note: "No Discord message has been sent. The user must approve this proposal first."
+  };
+}
+
+async function sendDiscordWebhookMessage(webhookValue: string, content: string): Promise<Record<string, unknown>> {
+  let webhook: URL;
+  try { webhook = new URL(webhookValue); }
+  catch { throw new Error("discord_webhook_invalid"); }
+  if (
+    webhook.protocol !== "https:" ||
+    !["discord.com", "discordapp.com"].includes(webhook.hostname) ||
+    !/^\\/api\\/webhooks\\/[0-9]+\\/[A-Za-z0-9._-]+$/.test(webhook.pathname) ||
+    webhook.username || webhook.password || webhook.hash
+  ) throw new Error("discord_webhook_invalid");
+
+  webhook.searchParams.set("wait", "true");
+  let response: Response;
+  try {
+    response = await fetch(webhook.toString(), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
+      redirect: "error",
+      signal: AbortSignal.timeout(10000)
+    });
+  } catch {
+    throw new Error("discord_send_outcome_unknown");
+  }
+  if (response.status === 429) throw new Error("discord_rate_limited");
+  if (response.status >= 500) throw new Error("discord_send_outcome_unknown");
+  if (!response.ok) throw new Error("discord_send_rejected_" + response.status);
+  try {
+    const result = await response.json() as Record<string, unknown>;
+    return {
+      provider: "discord",
+      messageId: String(result.id || ""),
+      channelId: String(result.channel_id || ""),
+      guildId: String(result.guild_id || "")
+    };
+  } catch {
+    throw new Error("discord_send_outcome_unknown");
+  }
+}
+
 export async function handleGitHubApprovals(
   request: Request,
   env: Env,
@@ -106,8 +185,9 @@ export async function handleGitHubApprovals(
         commitMessage: payload.commitMessage,
         files: Array.isArray(payload.files) ? payload.files.map((file) => ({
           path: String(file.path || ""),
-          content: ["pending", "failed", "executing"].includes(row.status) ? String(file.content || "") : ""
+          content: ["pending", "failed", "executing", "unknown"].includes(row.status) ? String(file.content || "") : ""
         })) : [],
+        messageContent: payload.content || "",
         status: row.status,
         result,
         createdAt: row.created_at,
@@ -132,13 +212,13 @@ export async function handleGitHubApprovals(
   }
 
   const approval = await env.DB.prepare(
-    "SELECT id, agent_id, repository, summary, payload_json, status, expires_at, updated_at FROM agent_action_approvals WHERE id = ? AND user_id = ?"
+    "SELECT id, agent_id, provider, action_type, repository, summary, payload_json, status, expires_at, updated_at FROM agent_action_approvals WHERE id = ? AND user_id = ?"
   ).bind(match[1], user.id).first<{
-    id: string; agent_id: string; repository: string; summary: string; payload_json: string;
-    status: string; expires_at: string; updated_at: string;
+    id: string; agent_id: string; provider: string; action_type: string; repository: string;
+    summary: string; payload_json: string; status: string; expires_at: string; updated_at: string;
   }>();
   if (!approval) return json({ error: "Approval request not found" }, 404);
-  if (approval.status === "executed" || approval.status === "rejected" || approval.status === "expired") {
+  if (approval.status === "executed" || approval.status === "rejected" || approval.status === "expired" || approval.status === "unknown") {
     return json({ error: "This approval request is already closed", status: approval.status }, 409);
   }
   const now = new Date().toISOString();
@@ -158,15 +238,36 @@ export async function handleGitHubApprovals(
     return json({ ok: true, approvalId: approval.id, status: "rejected" });
   }
 
+  if (approval.provider !== "github" && approval.provider !== "discord") {
+    return json({ error: "unsupported_approval_provider" }, 422);
+  }
+  if (
+    (approval.provider === "github" && approval.action_type !== "commit_files") ||
+    (approval.provider === "discord" && approval.action_type !== "send_message")
+  ) return json({ error: "unsupported_approval_action" }, 422);
+
   const credential = await env.DB.prepare(
-    "SELECT encrypted_key, iv FROM user_integrations WHERE user_id = ? AND provider = 'github'"
-  ).bind(user.id).first<{ encrypted_key: string; iv: string }>();
-  if (!credential) return json({ error: "missing_github_connection", message: "Connect GitHub in API Center before approving repository changes." }, 409);
+    "SELECT encrypted_key, iv, validation_status FROM user_integrations WHERE user_id = ? AND provider = ?"
+  ).bind(user.id, approval.provider).first<{ encrypted_key: string; iv: string; validation_status: string }>();
+  if (!credential) return json({
+    error: "missing_integration_connection",
+    message: approval.provider === "github"
+      ? "Connect GitHub in API Center before approving repository changes."
+      : "Connect a Discord webhook in API Center before approving messages."
+  }, 409);
+  if (approval.provider === "discord" && credential.validation_status !== "valid") {
+    return json({ error: "discord_webhook_not_validated", message: "Validate the Discord webhook in API Center before sending." }, 409);
+  }
 
   let payload: ApprovalPayload;
   try {
     payload = JSON.parse(approval.payload_json) as ApprovalPayload;
-    if (!payload || !Array.isArray(payload.files) || payload.files.length < 1) throw new Error("invalid_payload");
+    if (approval.provider === "github" && (!Array.isArray(payload.files) || payload.files.length < 1 || !payload.commitMessage)) {
+      throw new Error("invalid_github_payload");
+    }
+    if (approval.provider === "discord" && (typeof payload.content !== "string" || !payload.content.trim() || payload.content.length > 2000)) {
+      throw new Error("invalid_discord_payload");
+    }
   } catch {
     await env.DB.prepare(
       "UPDATE agent_action_approvals SET status = 'failed', result_json = ?, updated_at = ? WHERE id = ? AND user_id = ?"
@@ -190,29 +291,56 @@ export async function handleGitHubApprovals(
   if ((claimed.meta?.changes ?? 0) !== 1) return json({ error: "Approval is already being processed or closed", status: approval.status }, 409);
 
   try {
-    const token = await decryptProviderKey(
-      credential.encrypted_key, credential.iv, user.id, "github", env.USER_KEYS_ENCRYPTION_KEY
-    );
-    const [owner, repo] = approval.repository.split("/");
-    const result = await commitApprovedGitHubFiles(
-      token, owner, repo, payload.files, payload.commitMessage, approval.id
-    );
+    let result: Record<string, unknown>;
+    if (approval.provider === "github") {
+      const token = await decryptProviderKey(
+        credential.encrypted_key, credential.iv, user.id, "github", env.USER_KEYS_ENCRYPTION_KEY
+      );
+      const [owner, repo] = approval.repository.split("/");
+      result = await commitApprovedGitHubFiles(
+        token, owner, repo, payload.files || [], payload.commitMessage || "", approval.id
+      );
+    } else {
+      const webhookUrl = await decryptProviderKey(
+        credential.encrypted_key, credential.iv, user.id, "discord", env.USER_KEYS_ENCRYPTION_KEY
+      );
+      result = await sendDiscordWebhookMessage(webhookUrl, payload.content || "");
+    }
     const completedAt = new Date().toISOString();
     await env.DB.prepare(
       "UPDATE agent_action_approvals SET status = 'executed', result_json = ?, completed_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'executing'"
     ).bind(JSON.stringify(result), completedAt, completedAt, approval.id, user.id).run();
     return json({ ok: true, approvalId: approval.id, status: "executed", result });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "github_approval_failed";
-    const errorCode = message.startsWith("github_") ? message.split(":")[0] : message.slice(0, 80);
+    const message = error instanceof Error ? error.message : "approval_execution_failed";
+    const uncertainDiscordSend = message === "discord_send_outcome_unknown";
+    const errorCode = message.startsWith("github_") || message.startsWith("discord_") ? message.split(":")[0] : message.slice(0, 80);
     await env.DB.prepare(
-      "UPDATE agent_action_approvals SET status = 'failed', result_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'executing'"
-    ).bind(JSON.stringify({ error: errorCode }), new Date().toISOString(), approval.id, user.id).run();
+      "UPDATE agent_action_approvals SET status = ?, result_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'executing'"
+    ).bind(
+      uncertainDiscordSend ? "unknown" : "failed",
+      JSON.stringify({ error: errorCode }),
+      new Date().toISOString(),
+      approval.id,
+      user.id
+    ).run();
     if (message.includes("github_401:") || message.includes("github_403:") || message === "github_write_permission_required") {
       return json({ error: "github_write_permission_error", message: "GitHub did not grant write access to this repository. No changes were merged into the default branch." }, 403);
     }
     if (message === "github_approval_branch_conflict") {
       return json({ error: "github_approval_branch_conflict", message: "The approval branch already contains different changes. Review it in GitHub before retrying." }, 409);
+    }
+    if (message === "discord_send_outcome_unknown") {
+      return json({ error: "discord_send_outcome_unknown", message: "Discord did not confirm whether the message was sent. Check the target channel before taking any further action; automatic retry is disabled to avoid duplicates." }, 502);
+    }
+    if (message === "discord_rate_limited") {
+      return json({ error: "discord_rate_limited", message: "Discord rate-limited the send. The message was not accepted; wait before retrying." }, 429);
+    }
+    if (message.startsWith("discord_send_rejected_")) {
+      return json({ error: "discord_send_rejected", message: "Discord rejected the message. Check the webhook and message content before retrying." }, 422);
+    }
+    if (approval.provider === "discord") {
+      return json({ error: "discord_approval_execution_failed", message: "Discord could not send the approved message." }, 502);
     }
     return json({ error: "github_approval_execution_failed", message: "GitHub could not apply the approved proposal. The default branch was not modified; you can review the request and retry if appropriate." }, 502);
   }
