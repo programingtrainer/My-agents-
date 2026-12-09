@@ -93,7 +93,7 @@ async function recoverErroredTask(
   if (!isTransientWorkflowFailure(workflowError)) {
     const code = recoveryErrorCode(workflowError);
     await env.DB!.prepare(
-      "UPDATE agent_tasks SET status = 'failed', recovery_state = 'blocked', recovery_last_error = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running','failed')"
+      "UPDATE agent_tasks SET status = 'failed', recovery_state = 'blocked', recovery_last_error = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running','failed') AND cancel_state = 'none'"
     ).bind(code, nowIso, task.id, task.user_id).run();
     await recordRecoveryEvent(env, task, "task_recovery_blocked", { reason: code }, nowIso);
     return false;
@@ -150,7 +150,7 @@ async function recoverErroredTask(
       await instance.restart({ from: { name: point.stepName } });
     }
     await env.DB!.prepare(
-      "UPDATE agent_tasks SET recovery_state = 'restarted', recovery_last_error = NULL WHERE id = ? AND user_id = ? AND recovery_state = 'recovering'"
+      "UPDATE agent_tasks SET recovery_state = 'restarted', recovery_last_error = NULL WHERE id = ? AND user_id = ? AND recovery_state = 'recovering' AND cancel_state = 'none'"
     ).bind(task.id, task.user_id).run();
     await recordRecoveryEvent(env, task, "task_recovery_restarted", {
       attempt,
@@ -164,7 +164,7 @@ async function recoverErroredTask(
     });
     const nextState = attempt >= MAX_AUTOMATIC_RECOVERIES ? "exhausted" : "idle";
     await env.DB!.prepare(
-      "UPDATE agent_tasks SET status = 'failed', recovery_state = ?, recovery_last_error = ?, updated_at = ? WHERE id = ? AND user_id = ? AND recovery_state = 'recovering'"
+      "UPDATE agent_tasks SET status = 'failed', recovery_state = ?, recovery_last_error = ?, updated_at = ? WHERE id = ? AND user_id = ? AND recovery_state = 'recovering' AND cancel_state = 'none'"
     ).bind(nextState, code, new Date().toISOString(), task.id, task.user_id).run();
     await recordRecoveryEvent(env, task, "task_recovery_failed", {
       attempt,
