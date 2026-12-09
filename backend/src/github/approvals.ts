@@ -96,6 +96,8 @@ export async function createDiscordApproval(
 
   const message = typeof args.content === "string" ? args.content.trim() : "";
   if (!message || message.length > 2000) throw new Error("invalid_discord_message");
+  const secretPattern = /-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|https:\/\/discord(?:app)?\\.com\/api\/webhooks\/[0-9]+\//i;
+  if (secretPattern.test(message)) throw new Error("discord_message_contains_secret");
   const summary = typeof args.summary === "string"
     ? args.summary.replace(/[\\u0000-\\u001f\\u007f]/g, " ").trim().slice(0, 180)
     : "Discord message proposal";
