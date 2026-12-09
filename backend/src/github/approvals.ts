@@ -20,6 +20,10 @@ export async function createGitHubApproval(
   args: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
   if (!env.DB) throw new Error("approval_storage_unavailable");
+  const githubCredential = await env.DB.prepare(
+    "SELECT 1 AS configured FROM user_integrations WHERE user_id = ? AND provider = 'github'"
+  ).bind(userId).first<{ configured: number }>();
+  if (!githubCredential) throw new Error("missing_github_key");
   const repository = typeof args.repo === "string" ? args.repo.trim() : "";
   if (!/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(repository)) {
     throw new Error("invalid_github_repository");
@@ -76,7 +80,7 @@ export async function handleGitHubApprovals(
       "UPDATE agent_action_approvals SET status = 'expired', updated_at = ? WHERE user_id = ? AND status = 'pending' AND expires_at <= ?"
     ).bind(now, user.id, now).run();
     const rows = await env.DB.prepare(
-      "SELECT id, agent_id, provider, action_type, repository, summary, payload_json, status, result_json, created_at, updated_at, expires_at, decided_at, completed_at FROM agent_action_approvals WHERE user_id = ? ORDER BY created_at DESC LIMIT 30"
+      "SELECT id, agent_id, provider, action_type, repository, summary, payload_json, status, result_json, created_at, updated_at, expires_at, decided_at, completed_at FROM agent_action_approvals WHERE user_id = ? ORDER BY created_at DESC LIMIT 15"
     ).bind(user.id).all<{
       id: string; agent_id: string; provider: string; action_type: string; repository: string;
       summary: string; payload_json: string; status: string; result_json: string | null;
@@ -97,7 +101,7 @@ export async function handleGitHubApprovals(
         commitMessage: payload.commitMessage,
         files: Array.isArray(payload.files) ? payload.files.map((file) => ({
           path: String(file.path || ""),
-          content: String(file.content || "")
+          content: ["pending", "failed", "executing"].includes(row.status) ? String(file.content || "") : ""
         })) : [],
         status: row.status,
         result,
@@ -123,19 +127,19 @@ export async function handleGitHubApprovals(
   }
 
   const approval = await env.DB.prepare(
-    "SELECT id, agent_id, repository, summary, payload_json, status, expires_at FROM agent_action_approvals WHERE id = ? AND user_id = ?"
+    "SELECT id, agent_id, repository, summary, payload_json, status, expires_at, updated_at FROM agent_action_approvals WHERE id = ? AND user_id = ?"
   ).bind(match[1], user.id).first<{
     id: string; agent_id: string; repository: string; summary: string; payload_json: string;
-    status: string; expires_at: string;
+    status: string; expires_at: string; updated_at: string;
   }>();
   if (!approval) return json({ error: "Approval request not found" }, 404);
   if (approval.status === "executed" || approval.status === "rejected" || approval.status === "expired") {
     return json({ error: "This approval request is already closed", status: approval.status }, 409);
   }
   const now = new Date().toISOString();
-  if (approval.status === "pending" && approval.expires_at <= now) {
+  if (["pending", "failed", "executing"].includes(approval.status) && approval.expires_at <= now) {
     await env.DB.prepare(
-      "UPDATE agent_action_approvals SET status = 'expired', updated_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'"
+      "UPDATE agent_action_approvals SET status = 'expired', updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('pending','failed','executing')"
     ).bind(now, approval.id, user.id).run();
     return json({ error: "Approval request expired", status: "expired" }, 410);
   }
@@ -165,9 +169,19 @@ export async function handleGitHubApprovals(
     return json({ error: "Approval payload is invalid" }, 422);
   }
 
-  const claimed = await env.DB.prepare(
-    "UPDATE agent_action_approvals SET status = 'executing', decided_at = COALESCE(decided_at, ?), updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('pending','failed')"
-  ).bind(now, now, approval.id, user.id).run();
+  const staleExecution = approval.status === "executing"
+    && Number.isFinite(Date.parse(approval.updated_at))
+    && Date.now() - Date.parse(approval.updated_at) > 5 * 60 * 1000;
+  if (approval.status === "executing" && !staleExecution) {
+    return json({ error: "Approval is already being processed", status: approval.status }, 409);
+  }
+  const claimed = staleExecution
+    ? await env.DB.prepare(
+        "UPDATE agent_action_approvals SET updated_at = ? WHERE id = ? AND user_id = ? AND status = 'executing' AND updated_at = ?"
+      ).bind(now, approval.id, user.id, approval.updated_at).run()
+    : await env.DB.prepare(
+        "UPDATE agent_action_approvals SET status = 'executing', decided_at = COALESCE(decided_at, ?), updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('pending','failed')"
+      ).bind(now, now, approval.id, user.id).run();
   if ((claimed.meta?.changes ?? 0) !== 1) return json({ error: "Approval is already being processed or closed", status: approval.status }, 409);
 
   try {
