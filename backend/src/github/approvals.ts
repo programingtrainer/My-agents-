@@ -12,7 +12,13 @@ type ApprovalPayload = {
   commitMessage?: string;
   files?: Array<{ path: string; content: string }>;
   content?: string;
+  webhookFingerprint?: string;
 };
+
+async function fingerprint(value: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
+  return Array.from(digest).map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 
 export async function createGitHubApproval(
   env: Env,
@@ -77,11 +83,16 @@ export async function createDiscordApproval(
   args: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
   if (!env.DB) throw new Error("approval_storage_unavailable");
+  if (!env.USER_KEYS_ENCRYPTION_KEY) throw new Error("tool_storage_unavailable");
   const credential = await env.DB.prepare(
-    "SELECT validation_status FROM user_integrations WHERE user_id = ? AND provider = 'discord'"
-  ).bind(userId).first<{ validation_status: string }>();
+    "SELECT encrypted_key, iv, validation_status FROM user_integrations WHERE user_id = ? AND provider = 'discord'"
+  ).bind(userId).first<{ encrypted_key: string; iv: string; validation_status: string }>();
   if (!credential) throw new Error("missing_discord_key");
   if (credential.validation_status !== "valid") throw new Error("discord_webhook_not_validated");
+  const webhookValue = await decryptProviderKey(
+    credential.encrypted_key, credential.iv, userId, "discord", env.USER_KEYS_ENCRYPTION_KEY
+  );
+  const webhookFingerprint = await fingerprint(webhookValue);
 
   const message = typeof args.content === "string" ? args.content.trim() : "";
   if (!message || message.length > 2000) throw new Error("invalid_discord_message");
@@ -92,7 +103,7 @@ export async function createDiscordApproval(
   const now = new Date();
   const createdAt = now.toISOString();
   const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
-  const payload: ApprovalPayload = { content: message };
+  const payload: ApprovalPayload = { content: message, webhookFingerprint };
   await env.DB.prepare(
     "INSERT INTO agent_action_approvals (id, user_id, agent_id, provider, action_type, repository, summary, payload_json, status, created_at, updated_at, expires_at) VALUES (?, ?, ?, 'discord', 'send_message', 'Discord webhook', ?, ?, 'pending', ?, ?, ?)"
   ).bind(id, userId, agentId, summary || "Discord message proposal", JSON.stringify(payload), createdAt, createdAt, expiresAt).run();
@@ -265,7 +276,10 @@ export async function handleGitHubApprovals(
     if (approval.provider === "github" && (!Array.isArray(payload.files) || payload.files.length < 1 || !payload.commitMessage)) {
       throw new Error("invalid_github_payload");
     }
-    if (approval.provider === "discord" && (typeof payload.content !== "string" || !payload.content.trim() || payload.content.length > 2000)) {
+    if (approval.provider === "discord" && (
+      typeof payload.content !== "string" || !payload.content.trim() || payload.content.length > 2000 ||
+      typeof payload.webhookFingerprint !== "string"
+    )) {
       throw new Error("invalid_discord_payload");
     }
   } catch {
@@ -273,6 +287,24 @@ export async function handleGitHubApprovals(
       "UPDATE agent_action_approvals SET status = 'failed', result_json = ?, updated_at = ? WHERE id = ? AND user_id = ?"
     ).bind(JSON.stringify({ error: "invalid_approval_payload" }), now, approval.id, user.id).run();
     return json({ error: "Approval payload is invalid" }, 422);
+  }
+
+  let discordWebhookUrl: string | null = null;
+  if (approval.provider === "discord") {
+    try {
+      discordWebhookUrl = await decryptProviderKey(
+        credential.encrypted_key, credential.iv, user.id, "discord", env.USER_KEYS_ENCRYPTION_KEY
+      );
+      if (await fingerprint(discordWebhookUrl) !== payload.webhookFingerprint) {
+        await env.DB.prepare(
+          "UPDATE agent_action_approvals SET status = 'expired', result_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('pending','failed')"
+        ).bind(JSON.stringify({ error: "discord_webhook_changed" }), now, approval.id, user.id).run();
+        return json({ error: "discord_webhook_changed", message: "The configured Discord webhook changed after this proposal was created. Ask the agent to create a new proposal." }, 409);
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message === "discord_webhook_changed") throw error;
+      return json({ error: "discord_webhook_unavailable", message: "Could not verify the configured Discord webhook." }, 503);
+    }
   }
 
   const staleExecution = approval.status === "executing"
@@ -301,10 +333,7 @@ export async function handleGitHubApprovals(
         token, owner, repo, payload.files || [], payload.commitMessage || "", approval.id
       );
     } else {
-      const webhookUrl = await decryptProviderKey(
-        credential.encrypted_key, credential.iv, user.id, "discord", env.USER_KEYS_ENCRYPTION_KEY
-      );
-      result = await sendDiscordWebhookMessage(webhookUrl, payload.content || "");
+      result = await sendDiscordWebhookMessage(discordWebhookUrl || "", payload.content || "");
     }
     const completedAt = new Date().toISOString();
     await env.DB.prepare(
