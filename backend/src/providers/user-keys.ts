@@ -115,9 +115,13 @@ export async function handleUserProviderKeys(
           await persistValidation("unavailable");
           return json({ ok: false, provider, validation: "unavailable", message: "Slack returned an unreadable validation response." }, 502);
         }
-        if (response.status === 429) {
+        if (response.status === 429 || slackResult.error === "ratelimited") {
           await persistValidation("rate_limited");
           return json({ ok: false, provider, validation: "rate_limited", message: "Slack rate-limited credential validation." }, 429);
+        }
+        if (response.status >= 500 || slackResult.error === "service_unavailable") {
+          await persistValidation("unavailable");
+          return json({ ok: false, provider, validation: "unavailable", message: "Slack is temporarily unavailable; credential validity could not be confirmed." }, 502);
         }
         if (response.ok && slackResult.ok === true) {
           await persistValidation("valid");
