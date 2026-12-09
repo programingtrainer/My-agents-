@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { rankAgentMemoryRows, rankAgentLessonRows } from "../src/agents/memory.ts";
+import { rankAgentMemoryRows, rankAgentLessonRows } from "../src/agents/memory-ranking.ts";
 
 test("ranks matching memory tags and titles above unrelated high-importance notes", () => {
   const now = Date.parse("2026-12-09T00:00:00.000Z");
