@@ -35,7 +35,7 @@ export async function handleUserProviderKeys(
   const validateMatch = /^\/v1\/providers\/validate\/([a-z0-9_-]+)$/.exec(pathname);
   if (request.method === "POST" && validateMatch) {
     const provider = validateMatch[1] as ProviderId;
-    const supported = new Set<ProviderId>(["openai", "gemini", "groq", "github", "discord", "telegram"]);
+    const supported = new Set<ProviderId>(["openai", "gemini", "groq", "github", "discord", "telegram", "slack"]);
     if (!supported.has(provider)) {
       return json({ error: "Credential validation is not available for this integration" }, 422);
     }
@@ -81,6 +81,9 @@ export async function handleUserProviderKeys(
         }
         endpoint = "https://api.telegram.org/bot" + key + "/getMe";
         headers = {};
+      } else if (provider === "slack") {
+        endpoint = "https://slack.com/api/auth.test";
+        headers = { authorization: "Bearer " + key };
       } else if (provider === "discord") {
         const webhook = parseDiscordWebhookUrl(key);
         if (!webhook) {
@@ -100,6 +103,35 @@ export async function handleUserProviderKeys(
         redirect: "error",
         signal: AbortSignal.timeout(8000)
       });
+      if (provider === "slack") {
+        let slackResult: Record<string, unknown>;
+        try { slackResult = await response.json() as Record<string, unknown>; }
+        catch {
+          await persistValidation("unavailable");
+          return json({ ok: false, provider, validation: "unavailable", message: "Slack returned an unreadable validation response." }, 502);
+        }
+        if (response.status === 429 || slackResult.error === "ratelimited") {
+          await persistValidation("rate_limited");
+          return json({ ok: false, provider, validation: "rate_limited", message: "Slack rate-limited the validation request." }, 429);
+        }
+        if (response.ok && slackResult.ok === true && typeof slackResult.team_id === "string") {
+          await persistValidation("valid");
+          return json({
+            ok: true,
+            provider,
+            validation: "valid",
+            validatedAt: new Date().toISOString(),
+            workspace: typeof slackResult.team === "string" ? slackResult.team.slice(0, 80) : "",
+            message: "Slack accepted the bot token and confirmed its workspace. Sending still requires chat:write permission and bot membership in the target channel."
+          });
+        }
+        if (slackResult.error === "invalid_auth" || slackResult.error === "token_revoked" || slackResult.error === "not_authed" || response.status === 401 || response.status === 403) {
+          await persistValidation("rejected");
+          return json({ ok: false, provider, validation: "rejected", message: "Slack rejected this bot token." }, 422);
+        }
+        await persistValidation("unavailable");
+        return json({ ok: false, provider, validation: "unavailable", message: "Slack could not confirm the bot identity. Credential validity remains unconfirmed." }, 502);
+      }
       if (provider === "telegram") {
         let telegramResult: Record<string, unknown>;
         try { telegramResult = await response.json() as Record<string, unknown>; }
