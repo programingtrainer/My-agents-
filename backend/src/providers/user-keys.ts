@@ -73,7 +73,7 @@ export async function handleUserProviderKeys(
           "user-agent": "MY-AGENTS-Credential-Validator"
         };
       } else if (provider === "telegram") {
-        if (!/^\\d{6,}:[A-Za-z0-9_-]{30,}$/.test(key)) {
+        if (!/^\d{6,}:[A-Za-z0-9_-]{30,}$/.test(key)) {
           await persistValidation("rejected");
           return json({ ok: false, provider, validation: "rejected", message: "Use a valid Telegram bot token." }, 422);
         }
