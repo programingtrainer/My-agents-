@@ -14,7 +14,7 @@ type TaskRow = {
   id: string; title: string; prompt: string; status: string; plan_json: string | null;
   result: string | null; review_json: string | null; created_at: string; updated_at: string;
   recovery_attempt_count: number; recovery_state: string; recovery_last_at: string | null; recovery_last_error: string | null;
-  retry_of_task_id: string | null; cancel_requested_at: string | null; cancelled_at: string | null; cancel_reason: string | null;
+  retry_of_task_id: string | null; cancel_state: string; cancel_requested_at: string | null; cancelled_at: string | null; cancel_reason: string | null;
 };
 type TaskStepProgressRow = {
   sequence_no: number; parallelGroup: number; agent_id: string; objective: string;
@@ -26,13 +26,9 @@ async function finalizeTaskCancellation(env: Env, taskId: string, userId: string
   if (!env.DB) return;
   await env.DB.batch([
     env.DB.prepare(
-      "UPDATE agent_tasks SET status = 'cancelled', cancelled_at = COALESCE(cancelled_at, ?), cancel_reason = COALESCE(cancel_reason, 'user_requested'), updated_at = ? " +
-      "WHERE id = ? AND user_id = ? AND status = 'cancelling'"
+      "UPDATE agent_tasks SET cancel_state = 'cancelled', cancelled_at = COALESCE(cancelled_at, ?), cancel_reason = COALESCE(cancel_reason, 'user_requested'), updated_at = ? " +
+      "WHERE id = ? AND user_id = ? AND cancel_state = 'requested'"
     ).bind(now, now, taskId, userId),
-    env.DB.prepare(
-      "UPDATE agent_task_steps SET status = 'cancelled', error = 'task_cancelled_by_user', updated_at = ? " +
-      "WHERE task_id = ? AND user_id = ? AND status IN ('pending','running')"
-    ).bind(now, taskId, userId),
     env.DB.prepare("DELETE FROM agent_task_context WHERE task_id = ? AND user_id = ?").bind(taskId, userId),
     env.DB.prepare(
       "INSERT INTO agent_operations_events (id, user_id, task_id, event_type, details_json, created_at) VALUES (?, ?, ?, 'task_cancelled', ?, ?)"
@@ -51,7 +47,7 @@ async function reconcileCancellationTooLate(
   const status = workflowStatus === "complete" && result ? "completed" : "failed";
   await env.DB?.batch([
     env.DB!.prepare(
-      "UPDATE agent_tasks SET status = ?, cancel_requested_at = NULL, cancel_reason = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'cancelling'"
+      "UPDATE agent_tasks SET status = ?, cancel_state = 'none', cancel_requested_at = NULL, cancel_reason = ?, updated_at = ? WHERE id = ? AND user_id = ? AND cancel_state = 'requested'"
     ).bind(status, "workflow_" + workflowStatus + "_before_termination", now, taskId, userId),
     env.DB!.prepare(
       "UPDATE agent_task_steps SET status = 'failed', error = 'workflow_ended_before_cancellation', updated_at = ? " +
@@ -174,7 +170,7 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
     const inserted = await env.DB.prepare(
       "INSERT INTO agent_tasks (id, user_id, title, prompt, status, created_at, updated_at) " +
       "SELECT ?, ?, ?, ?, 'queued', ?, ? " +
-      "WHERE (SELECT COUNT(*) FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running','cancelling')) < 3"
+      "WHERE (SELECT COUNT(*) FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running') AND cancel_state != 'cancelled') < 3"
     ).bind(taskId, user.id, title, prompt, now, now, user.id).run();
     if ((inserted.meta?.changes ?? 0) !== 1) {
       return json({
@@ -206,28 +202,29 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
   const cancelMatch = /^\/v1\/tasks\/([a-f0-9-]+)\/cancel$/.exec(pathname);
   if (cancelMatch && request.method === "POST") {
     const task = await env.DB.prepare(
-      "SELECT id, status, result FROM agent_tasks WHERE id = ? AND user_id = ?"
-    ).bind(cancelMatch[1], user.id).first<{ id: string; status: string; result: string | null }>();
+      "SELECT id, status, cancel_state, result FROM agent_tasks WHERE id = ? AND user_id = ?"
+    ).bind(cancelMatch[1], user.id).first<{ id: string; status: string; cancel_state: string; result: string | null }>();
     if (!task) return json({ error: "Task not found" }, 404);
-    if (task.status === "cancelled") return json({ ok: true, status: "cancelled", alreadyCancelled: true });
-    if (task.status === "completed" || task.status === "failed") {
-      return json({ error: "task_already_finished", status: task.status }, 409);
+    const effectiveStatus = task.cancel_state === "cancelled" ? "cancelled" : task.cancel_state === "requested" ? "cancelling" : task.status;
+    if (effectiveStatus === "cancelled") return json({ ok: true, status: "cancelled", alreadyCancelled: true });
+    if (effectiveStatus === "completed" || effectiveStatus === "failed") {
+      return json({ error: "task_already_finished", status: effectiveStatus }, 409);
     }
-    if (!canRequestTaskCancellation(task.status) && task.status !== "cancelling") {
+    if (!canRequestTaskCancellation(effectiveStatus) && effectiveStatus !== "cancelling") {
       return json({ error: "task_cannot_be_cancelled", status: task.status }, 409);
     }
     if (!env.TASK_WORKFLOW) return json({ error: "Durable task execution is not configured" }, 503);
 
     const now = new Date().toISOString();
-    if (task.status !== "cancelling") {
+    if (task.cancel_state !== "requested") {
       const requested = await env.DB.prepare(
-        "UPDATE agent_tasks SET status = 'cancelling', cancel_requested_at = ?, cancel_reason = 'user_requested', updated_at = ? " +
-        "WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running')"
+        "UPDATE agent_tasks SET cancel_state = 'requested', cancel_requested_at = ?, cancel_reason = 'user_requested', updated_at = ? " +
+        "WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running') AND cancel_state = 'none'"
       ).bind(now, now, task.id, user.id).run();
       if ((requested.meta?.changes ?? 0) !== 1) {
-        const current = await env.DB.prepare("SELECT status FROM agent_tasks WHERE id = ? AND user_id = ?")
-          .bind(task.id, user.id).first<{ status: string }>();
-        if (!current || current.status !== "cancelling") {
+        const current = await env.DB.prepare("SELECT status, cancel_state FROM agent_tasks WHERE id = ? AND user_id = ?")
+          .bind(task.id, user.id).first<{ status: string; cancel_state: string }>();
+        if (!current || current.cancel_state !== "requested") {
           return json({ error: "task_state_changed", status: current?.status || "unknown" }, 409);
         }
       }
@@ -282,12 +279,12 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
     const inserted = await env.DB.prepare(
       "INSERT OR IGNORE INTO agent_tasks (id, user_id, title, prompt, status, created_at, updated_at, retry_of_task_id) " +
       "SELECT ?, ?, ?, ?, 'queued', ?, ?, ? " +
-      "WHERE (SELECT COUNT(*) FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running','cancelling')) < 3 " +
-      "AND NOT EXISTS (SELECT 1 FROM agent_tasks WHERE retry_of_task_id = ? AND status IN ('queued','planning','running','cancelling'))"
+      "WHERE (SELECT COUNT(*) FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running') AND cancel_state != 'cancelled') < 3 " +
+      "AND NOT EXISTS (SELECT 1 FROM agent_tasks WHERE retry_of_task_id = ? AND status IN ('queued','planning','running') AND cancel_state != 'cancelled')"
     ).bind(taskId, user.id, title, source.prompt, now, now, source.id, user.id, source.id).run();
     if ((inserted.meta?.changes ?? 0) !== 1) {
       const active = await env.DB.prepare(
-        "SELECT COUNT(*) AS count FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running','cancelling')"
+        "SELECT COUNT(*) AS count FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running') AND cancel_state != 'cancelled'"
       ).bind(user.id).first<{ count: number }>();
       if (Number(active?.count || 0) >= 3) {
         return json({ error: "active_task_limit_reached", activeTaskLimit: 3 }, 429);
@@ -391,7 +388,7 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
       "SELECT t.id, t.title, t.status, t.retry_of_task_id, t.created_at, t.updated_at, t.recovery_attempt_count, t.recovery_state, t.recovery_last_at, t.recovery_last_error, t.cancel_requested_at, t.cancelled_at, t.cancel_reason, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id) AS total_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'completed') AS completed_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'running') AS running_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'failed') AS failed_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'cancelled') AS cancelled_steps FROM agent_tasks t WHERE t.user_id = ? ORDER BY t.created_at DESC LIMIT 50"
     ).bind(user.id).all();
     const active = await env.DB.prepare(
-      "SELECT COUNT(*) AS active_count FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running','cancelling')"
+      "SELECT COUNT(*) AS active_count FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running') AND cancel_state != 'cancelled'"
     ).bind(user.id).first<{ active_count: number }>();
     return json({
       tasks: rows.results || [],
