@@ -6,7 +6,7 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
   headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
 
-type StaleTask = { id: string; user_id: string; status: string; updated_at: string };
+type StaleTask = { id: string; user_id: string; status: string; updated_at: string; result: string | null };
 
 function pdfEscape(value: string): string {
   return value.replace(/[^\x20-\x7E]/g, "?").replace(/[\\()]/g, "\\$&");
@@ -76,7 +76,7 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
 
   // Detect long-running tasks without changing their state or interrupting a live Workflow.
   const stale = await env.DB.prepare(
-    "SELECT id, user_id, status, updated_at FROM agent_tasks " +
+    "SELECT id, user_id, status, updated_at, result FROM agent_tasks " +
     "WHERE status IN ('queued','planning','running') AND updated_at < ? ORDER BY updated_at LIMIT 100"
   ).bind(staleCutoff).all<StaleTask>();
 
@@ -88,8 +88,59 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
     ).bind(eventId, task.user_id, task.id, JSON.stringify({
       status: task.status,
       ageMinutes,
-      note: "Task has not reported progress for more than 45 minutes. It was flagged for review; no running Workflow was terminated."
+      note: "Task has not reported progress for more than 45 minutes. Durable Workflow status is being checked before changing task state."
     }), nowIso).run();
+
+    // Reconcile only terminal Workflow states. Never restart a running, queued,
+    // paused, waiting, or unknown instance from the monitor: doing so could
+    // duplicate provider/model calls or consume another concurrency slot.
+    if (!env.TASK_WORKFLOW) continue;
+    try {
+      const instance = await env.TASK_WORKFLOW.get(task.id);
+      const workflowState = await instance.status();
+      const workflowStatus = workflowState.status;
+      if (!["errored", "terminated", "complete"].includes(workflowStatus)) continue;
+
+      const nextStatus = workflowStatus === "complete" && task.result ? "completed" : "failed";
+      const reason = workflowStatus === "complete"
+        ? (task.result ? "workflow_completed_reconciled" : "workflow_completed_without_result")
+        : "workflow_" + workflowStatus;
+      const updated = await env.DB.prepare(
+        "UPDATE agent_tasks SET status = ?, updated_at = ? " +
+        "WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running')"
+      ).bind(nextStatus, nowIso, task.id, task.user_id).run();
+      if ((updated.meta?.changes ?? 0) !== 1) continue;
+
+      if (nextStatus === "failed") {
+        await env.DB.prepare(
+          "UPDATE agent_task_steps SET status = 'failed', error = ?, updated_at = ? " +
+          "WHERE task_id = ? AND user_id = ? AND status IN ('queued','running')"
+        ).bind(reason, nowIso, task.id, task.user_id).run();
+      }
+      await env.DB.prepare("DELETE FROM agent_task_context WHERE task_id = ? AND user_id = ?")
+        .bind(task.id, task.user_id).run();
+      await env.DB.prepare(
+        "INSERT OR IGNORE INTO agent_operations_events (id, user_id, task_id, event_type, details_json, created_at) VALUES (?, ?, ?, 'task_reconciled', ?, ?)"
+      ).bind(
+        "reconciled-" + task.id + "-" + task.updated_at + "-" + workflowStatus,
+        task.user_id,
+        task.id,
+        JSON.stringify({
+          previousStatus: task.status,
+          workflowStatus,
+          taskStatus: nextStatus,
+          reason
+        }),
+        nowIso
+      ).run();
+    } catch (error) {
+      // A missing/temporarily unavailable Workflow is not proof that the task
+      // failed. Keep the task untouched and retain the stalled event.
+      console.warn("Could not reconcile stale task Workflow", {
+        taskId: task.id,
+        reason: error instanceof Error ? error.message.slice(0, 120) : "workflow_status_unavailable"
+      });
+    }
   }
 
   // Keep operational history bounded; the API exposes the latest 24 hourly reports.
