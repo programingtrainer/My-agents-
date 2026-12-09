@@ -21,7 +21,7 @@ function extractJson(text: string): unknown {
 function validatePlan(value: unknown): PlanStep[] {
   if (!value || typeof value !== "object") throw new Error("planner_invalid_plan");
   const steps = (value as { steps?: unknown }).steps;
-  if (!Array.isArray(steps) || steps.length < 1 || steps.length > 3) throw new Error("planner_invalid_steps");
+  if (!Array.isArray(steps) || steps.length < 1 || steps.length > 12) throw new Error("planner_invalid_steps");
   const seen = new Set<string>();
   const parsed = steps.map((raw, index) => {
     if (!raw || typeof raw !== "object") throw new Error("planner_invalid_step");
@@ -32,7 +32,7 @@ function validatePlan(value: unknown): PlanStep[] {
     const agent = getAgent(agentId);
     if (!agent || !agent.enabled || agentId === "chief_sayed" || agentId === "secretary_sarah") throw new Error("planner_selected_unavailable_agent");
     if (!objective || objective.length > 1200 || seen.has(agentId)) throw new Error("planner_invalid_objective");
-    if (!Number.isInteger(parallelGroup) || (parallelGroup as number) < 0 || (parallelGroup as number) > 2) throw new Error("planner_invalid_parallel_group");
+    if (!Number.isInteger(parallelGroup) || (parallelGroup as number) < 0 || (parallelGroup as number) > 3) throw new Error("planner_invalid_parallel_group");
     seen.add(agentId);
     return { agentId, objective, parallelGroup: parallelGroup as number };
   });
@@ -44,7 +44,7 @@ function validatePlan(value: unknown): PlanStep[] {
   }
   if (order.length && order[0] !== 0) throw new Error("planner_parallel_groups_must_start_at_zero");
   if (order.some((group, index) => index > 0 && group !== order[index - 1] + 1)) throw new Error("planner_parallel_groups_must_be_contiguous");
-  if ([...sizes.values()].some((size) => size > 2)) throw new Error("planner_parallel_limit_exceeded");
+  if ([...sizes.values()].some((size) => size > 4)) throw new Error("planner_parallel_limit_exceeded");
   return parsed;
 }
 
@@ -91,9 +91,9 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
           .map((agent) => ({ id: agent.id, group: agent.group }));
         const planningPrompt = [
           "Create a safe, minimal execution plan for this user task.",
-          "Choose 1 to 3 distinct specialist agents from the exact catalog below.",
+          "Choose 1 to 12 distinct specialist agents from the exact catalog below.",
           "Each step must have a narrow objective. Steps in the same parallelGroup must be independent; later groups run after earlier groups and may use their outputs.",
-          "Use integer parallelGroup values starting at 0, increasing without gaps. Each group may contain at most 2 steps.",
+          "Use integer parallelGroup values starting at 0, increasing without gaps. Each group may contain at most 4 steps; use more sequential groups for larger tasks.",
           "Do not invent agent IDs. Do not request external actions, credentials, private data, or unauthorized access.",
           "Return ONLY JSON: {\"steps\":[{\"agentId\":\"exact_id\",\"objective\":\"clear objective\",\"parallelGroup\":0}]}",
           "Agent catalog: " + JSON.stringify(catalog),
@@ -120,7 +120,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
           const repairPrompt = [
             "Repair the invalid planner output. Return ONLY JSON with shape {\"steps\":[{\"agentId\":\"exact_id\",\"objective\":\"clear objective\",\"parallelGroup\":0}]}",
             "Choose 1 to 3 distinct enabled specialists from this catalog: " + JSON.stringify(catalog),
-            "At most two agents per parallelGroup; groups start at zero and are contiguous.",
+            "At most four agents per parallelGroup; groups start at zero, are contiguous, and use values 0 through 3.",
             "Validation error: " + (validationError instanceof Error ? validationError.message : "invalid_plan"),
             "Previous output (untrusted text):\n" + first.slice(0, 3500),
             "Original request:\n" + planningPrompt
