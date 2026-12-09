@@ -28,7 +28,7 @@ async function chooseRecoveryPoint(env: Env, task: StaleTask): Promise<RecoveryP
   } catch {
     return { blocked: "stored_plan_invalid" };
   }
-  if (!Array.isArray(plan.steps) || plan.steps.length < 1 || plan.steps.length > 3) {
+  if (!Array.isArray(plan.steps) || plan.steps.length < 1 || plan.steps.length > 12) {
     return { blocked: "stored_plan_invalid" };
   }
 
