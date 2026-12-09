@@ -4,10 +4,11 @@ import type { Env } from "../index";
 import { AGENTS, getAgent } from "./registry";
 import { runAgentForUser } from "./run";
 import { retrieveAgentLessons } from "./memory";
+import { areTaskDependenciesComplete, buildTaskDependencies } from "./task-coordination";
 
 export type TaskWorkflowParams = { taskId: string; userId: string };
 type PlanStep = { agentId: string; objective: string; parallelGroup: number };
-type TaskRecord = { id: string; user_id: string; title: string; prompt: string; status: string; plan_json: string | null };
+type TaskRecord = { id: string; user_id: string; title: string; prompt: string; status: string; plan_json: string | null; cancel_requested_at: string | null; };
 type AgentResult = { agentId: string; agentName: string; objective: string; result: string };
 
 function extractJson(text: string): unknown {
@@ -48,6 +49,60 @@ function validatePlan(value: unknown): PlanStep[] {
   return parsed;
 }
 
+async function isTaskCancellationRequested(env: Env, taskId: string, userId: string): Promise<boolean> {
+  const row = await env.DB?.prepare(
+    "SELECT status, cancel_requested_at FROM agent_tasks WHERE id = ? AND user_id = ?"
+  ).bind(taskId, userId).first<{ status: string; cancel_requested_at: string | null }>();
+  return !row || row.status === "cancelling" || row.status === "cancelled" || Boolean(row.cancel_requested_at);
+}
+
+async function assertTaskNotCancelled(env: Env, taskId: string, userId: string): Promise<void> {
+  if (await isTaskCancellationRequested(env, taskId, userId)) throw new NonRetryableError("task_cancelled");
+}
+
+async function persistTaskCancelled(env: Env, taskId: string, userId: string): Promise<void> {
+  if (!env.DB) return;
+  const now = new Date().toISOString();
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE agent_tasks SET status = 'cancelled', cancelled_at = COALESCE(cancelled_at, ?), cancel_reason = COALESCE(cancel_reason, 'user_requested'), updated_at = ? " +
+      "WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running','cancelling')"
+    ).bind(now, now, taskId, userId),
+    env.DB.prepare(
+      "UPDATE agent_task_steps SET status = 'cancelled', error = 'task_cancelled_by_user', updated_at = ? " +
+      "WHERE task_id = ? AND user_id = ? AND status IN ('pending','running')"
+    ).bind(now, taskId, userId),
+    env.DB.prepare("DELETE FROM agent_task_context WHERE task_id = ? AND user_id = ?").bind(taskId, userId)
+  ]);
+}
+
+async function assertDependenciesComplete(
+  env: Env,
+  taskId: string,
+  userId: string,
+  dependsOnJson: string
+): Promise<void> {
+  let dependencies: number[];
+  try {
+    const parsed = JSON.parse(dependsOnJson || "[]");
+    if (!Array.isArray(parsed) || parsed.some((value) => !Number.isInteger(value) || value < 1 || value > 3)) {
+      throw new Error("invalid_dependency_metadata");
+    }
+    dependencies = parsed as number[];
+  } catch {
+    throw new NonRetryableError("invalid_dependency_metadata");
+  }
+  if (!dependencies.length) return;
+  const placeholders = dependencies.map(() => "?").join(",");
+  const rows = await env.DB?.prepare(
+    "SELECT sequence_no, status FROM agent_task_steps WHERE task_id = ? AND user_id = ? AND sequence_no IN (" + placeholders + ")"
+  ).bind(taskId, userId, ...dependencies).all<{ sequence_no: number; status: string }>();
+  const statuses = new Map((rows?.results || []).map((row) => [row.sequence_no, row.status]));
+  if (!areTaskDependenciesComplete(dependencies, statuses)) {
+    throw new NonRetryableError("task_dependency_not_completed");
+  }
+}
+
 const transientStatuses = new Set([408, 425, 429, 500, 502, 503, 504]);
 const retryConfig = { retries: { limit: 1, delay: "2 seconds" as const, backoff: "exponential" as const }, timeout: "5 minutes" as const };
 
@@ -57,11 +112,13 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
     try {
       const task = await step.do("load-task", async () => {
         const row = await this.env.DB?.prepare(
-          "SELECT id, user_id, title, prompt, status, plan_json FROM agent_tasks WHERE id = ? AND user_id = ?"
+          "SELECT id, user_id, title, prompt, status, plan_json, cancel_requested_at FROM agent_tasks WHERE id = ? AND user_id = ?"
         ).bind(taskId, userId).first<TaskRecord>();
         if (!row) throw new NonRetryableError("task_not_found");
+        if (row.cancel_requested_at || row.status === "cancelling" || row.status === "cancelled") throw new NonRetryableError("task_cancelled");
         return row;
       });
+      await assertTaskNotCancelled(this.env, taskId, userId);
       // Read attachment bytes from D1 outside step.do so file content is not serialized
       // into Durable Workflow step history. The query is read-only and safely replays.
       const attachmentRow = await this.env.DB?.prepare(
@@ -72,8 +129,10 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
         attachmentRow?.attachment_context ? attachmentRow.attachment_context : ""
       ].filter(Boolean).join("\n\n");
       await step.do("mark-task-running", async () => {
-        await this.env.DB?.prepare("UPDATE agent_tasks SET status = 'planning', updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running')")
+        await assertTaskNotCancelled(this.env, taskId, userId);
+        const updated = await this.env.DB?.prepare("UPDATE agent_tasks SET status = 'planning', updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running') AND cancel_requested_at IS NULL")
           .bind(new Date().toISOString(), taskId, userId).run();
+        if ((updated?.meta?.changes ?? 0) !== 1) throw new NonRetryableError("task_cancelled");
         return { status: "planning" };
       });
 
@@ -81,7 +140,9 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
         retrieveAgentLessons(this.env, userId, "", "", taskPrompt)
       );
 
+      await assertTaskNotCancelled(this.env, taskId, userId);
       const plan = await step.do<PlanStep[]>("plan-task", retryConfig, async () => {
+        await assertTaskNotCancelled(this.env, taskId, userId);
         const persisted = await this.env.DB?.prepare("SELECT plan_json FROM agent_tasks WHERE id = ? AND user_id = ?")
           .bind(taskId, userId).first<{ plan_json: string | null }>();
         if (persisted?.plan_json) {
@@ -113,10 +174,13 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
         const first = await call(planningPrompt);
         try {
           const valid = validatePlan(extractJson(first));
-          await this.env.DB?.prepare("UPDATE agent_tasks SET plan_json = ?, status = 'running', updated_at = ? WHERE id = ? AND user_id = ?")
+          await assertTaskNotCancelled(this.env, taskId, userId);
+          const updated = await this.env.DB?.prepare("UPDATE agent_tasks SET plan_json = ?, status = 'running', updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('planning','running') AND cancel_requested_at IS NULL")
             .bind(JSON.stringify(valid), new Date().toISOString(), taskId, userId).run();
+          if ((updated?.meta?.changes ?? 0) !== 1) throw new NonRetryableError("task_cancelled");
           return valid;
         } catch (validationError) {
+          if (validationError instanceof NonRetryableError) throw validationError;
           const repairPrompt = [
             "Repair the invalid planner output. Return ONLY JSON with shape {\"steps\":[{\"agentId\":\"exact_id\",\"objective\":\"clear objective\",\"parallelGroup\":0}]}",
             "Choose 1 to 3 distinct enabled specialists from this catalog: " + JSON.stringify(catalog),
@@ -127,15 +191,34 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
           ].join("\n\n");
           const repaired = await call(repairPrompt);
           const valid = validatePlan(extractJson(repaired));
-          await this.env.DB?.prepare("UPDATE agent_tasks SET plan_json = ?, status = 'running', updated_at = ? WHERE id = ? AND user_id = ?")
+          await assertTaskNotCancelled(this.env, taskId, userId);
+          const updated = await this.env.DB?.prepare("UPDATE agent_tasks SET plan_json = ?, status = 'running', updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('planning','running') AND cancel_requested_at IS NULL")
             .bind(JSON.stringify(valid), new Date().toISOString(), taskId, userId).run();
+          if ((updated?.meta?.changes ?? 0) !== 1) throw new NonRetryableError("task_cancelled");
           return valid;
         }
+      });
+
+      await assertTaskNotCancelled(this.env, taskId, userId);
+      const dependencies = buildTaskDependencies(plan);
+      await step.do("persist-task-dependencies", async () => {
+        await assertTaskNotCancelled(this.env, taskId, userId);
+        const now = new Date().toISOString();
+        await this.env.DB?.batch(dependencies.map((dependency) => {
+          const item = plan[dependency.sequence - 1];
+          return this.env.DB!.prepare(
+            "INSERT INTO agent_task_steps (id, task_id, user_id, sequence_no, parallel_group, agent_id, objective, status, attempt_count, depends_on_json, created_at, updated_at) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?) " +
+            "ON CONFLICT(task_id, sequence_no) DO UPDATE SET parallel_group = excluded.parallel_group, agent_id = excluded.agent_id, objective = excluded.objective, depends_on_json = excluded.depends_on_json"
+          ).bind(crypto.randomUUID(), taskId, userId, dependency.sequence, item.parallelGroup, item.agentId, item.objective, JSON.stringify(dependency.dependsOn), now, now);
+        }));
+        return { stepCount: dependencies.length };
       });
 
       const completed: AgentResult[] = [];
       const groups = [...new Set(plan.map((item) => item.parallelGroup))];
       for (const parallelGroup of groups) {
+        await assertTaskNotCancelled(this.env, taskId, userId);
         const batch = plan.map((item, index) => ({ ...item, sequence: index + 1 }))
           .filter((item) => item.parallelGroup === parallelGroup);
         const priorContext = completed.map((item) => "Agent " + item.agentName + " (" + item.agentId + ") result:\n" + item.result).join("\n\n");
@@ -143,11 +226,12 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
           "specialist-" + item.sequence,
           retryConfig,
           async (ctx) => {
+            await assertTaskNotCancelled(this.env, taskId, userId);
             const agent = getAgent(item.agentId);
             if (!agent) throw new NonRetryableError("agent_disappeared");
             let row = await this.env.DB?.prepare(
-              "SELECT id, status, result FROM agent_task_steps WHERE task_id = ? AND user_id = ? AND sequence_no = ?"
-            ).bind(taskId, userId, item.sequence).first<{ id: string; status: string; result: string | null }>();
+              "SELECT id, status, result, depends_on_json FROM agent_task_steps WHERE task_id = ? AND user_id = ? AND sequence_no = ?"
+            ).bind(taskId, userId, item.sequence).first<{ id: string; status: string; result: string | null; depends_on_json: string }>();
             // Refresh the parent task's progress timestamp whenever a specialist
             // starts or resumes. The operations monitor uses this timestamp to
             // distinguish genuine inactivity from a long-running active Workflow.
@@ -157,19 +241,25 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
             ).bind(startedAt, taskId, userId).run();
 
             if (!row) {
+              const dependency = dependencies[item.sequence - 1];
               const id = crypto.randomUUID();
               const now = new Date().toISOString();
               await this.env.DB?.prepare(
-                "INSERT INTO agent_task_steps (id, task_id, user_id, sequence_no, parallel_group, agent_id, objective, status, attempt_count, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?)"
-              ).bind(id, taskId, userId, item.sequence, parallelGroup, item.agentId, item.objective, ctx.attempt, now, now).run();
-              row = { id, status: "running", result: null };
-            } else if (row.status === "completed" && row.result) {
-              return { agentId: agent.id, agentName: agent.name, objective: item.objective, result: row.result };
-            } else {
-              await this.env.DB?.prepare(
-                "UPDATE agent_task_steps SET status = 'running', attempt_count = ?, error = NULL, updated_at = ? WHERE id = ? AND user_id = ?"
-              ).bind(ctx.attempt, new Date().toISOString(), row.id, userId).run();
+                "INSERT INTO agent_task_steps (id, task_id, user_id, sequence_no, parallel_group, agent_id, objective, status, attempt_count, depends_on_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?, ?)"
+              ).bind(id, taskId, userId, item.sequence, parallelGroup, item.agentId, item.objective, JSON.stringify(dependency?.dependsOn || []), now, now).run();
+              row = { id, status: "pending", result: null, depends_on_json: JSON.stringify(dependency?.dependsOn || []) };
             }
+            if (row.status === "cancelled") throw new NonRetryableError("task_cancelled");
+            if (row.status === "completed" && row.result) {
+              return { agentId: agent.id, agentName: agent.name, objective: item.objective, result: row.result };
+            }
+            await assertDependenciesComplete(this.env, taskId, userId, row.depends_on_json || "[]");
+            const startedAt = new Date().toISOString();
+            const updatedStep = await this.env.DB?.prepare(
+              "UPDATE agent_task_steps SET status = 'running', attempt_count = ?, error = NULL, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('pending','failed','running')"
+            ).bind(ctx.attempt, startedAt, row.id, userId).run();
+            if ((updatedStep?.meta?.changes ?? 0) !== 1) throw new NonRetryableError("task_step_state_conflict");
+            await assertTaskNotCancelled(this.env, taskId, userId);
             const agentLessons = await step.do<string>("load-agent-lessons-" + item.sequence, async () =>
               retrieveAgentLessons(this.env, userId, agent.id, agent.group, taskPrompt + " " + item.objective)
             );
@@ -191,6 +281,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
                 throw new Error(message);
               }
               const result = data.result;
+              await assertTaskNotCancelled(this.env, taskId, userId);
               const completedAt = new Date().toISOString();
               await this.env.DB?.prepare(
                 "UPDATE agent_task_steps SET status = 'completed', result = ?, error = NULL, updated_at = ? WHERE id = ? AND user_id = ?"
@@ -201,6 +292,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
               return { agentId: agent.id, agentName: agent.name, objective: item.objective, result };
             } catch (error) {
               const message = error instanceof Error ? error.message : "agent_execution_failed";
+              if (message === "task_cancelled") throw error;
               await this.env.DB?.prepare(
                 "UPDATE agent_tasks SET updated_at = ? WHERE id = ? AND user_id = ? AND status = 'running'"
               ).bind(new Date().toISOString(), taskId, userId).run();
@@ -216,7 +308,9 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
         completed.push(...outputs);
       }
 
+      await assertTaskNotCancelled(this.env, taskId, userId);
       const finalResult = await step.do<string>("synthesize-task", retryConfig, async () => {
+        await assertTaskNotCancelled(this.env, taskId, userId);
         const saved = await this.env.DB?.prepare("SELECT result FROM agent_tasks WHERE id = ? AND user_id = ?")
           .bind(taskId, userId).first<{ result: string | null }>();
         if (saved?.result) return saved.result;
@@ -237,14 +331,16 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
           if (!transientStatuses.has(response.status)) throw new NonRetryableError(message);
           throw new Error(message);
         }
-        await this.env.DB?.prepare("UPDATE agent_tasks SET result = ?, updated_at = ? WHERE id = ? AND user_id = ?")
+        await assertTaskNotCancelled(this.env, taskId, userId);
+        await this.env.DB?.prepare("UPDATE agent_tasks SET result = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('planning','running') AND cancel_requested_at IS NULL")
           .bind(data.result, new Date().toISOString(), taskId, userId).run();
         return data.result;
       });
 
       await step.do("persist-final-result", async () => {
-        await this.env.DB?.prepare(
-          "UPDATE agent_tasks SET status = 'completed', result = ?, review_json = ?, updated_at = ? WHERE id = ? AND user_id = ?"
+        await assertTaskNotCancelled(this.env, taskId, userId);
+        const persisted = await this.env.DB?.prepare(
+          "UPDATE agent_tasks SET status = 'completed', result = ?, review_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('planning','running') AND cancel_requested_at IS NULL"
         ).bind(finalResult, JSON.stringify({
           delegatedAgents: completed.map((item) => item.agentId),
           stepCount: completed.length,
@@ -252,6 +348,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
           reviewScope: ["task coverage", "contradictions", "unsupported claims", "uncertainty"],
           requiresUserRating: true
         }), new Date().toISOString(), taskId, userId).run();
+        if ((persisted?.meta?.changes ?? 0) !== 1) throw new NonRetryableError("task_cancelled");
         return { status: "completed" };
       });
       await step.do("cleanup-task-attachment-context", async () => {
@@ -269,9 +366,20 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
       return { taskId, status: "completed" };
     } catch (error) {
       const message = error instanceof Error ? error.message : "task_execution_failed";
+      if (message === "task_cancelled" || await isTaskCancellationRequested(this.env, taskId, userId)) {
+        await step.do("persist-task-cancelled", async () => {
+          await persistTaskCancelled(this.env, taskId, userId);
+          return { status: "cancelled" };
+        });
+        return { taskId, status: "cancelled" };
+      }
       const category = message.split(":")[0].replace(/[^a-z0-9_-]/gi, "").slice(0, 80) || "task_execution_failed";
-      await step.do("persist-task-failure", async () => {
-        await this.env.DB?.prepare("UPDATE agent_tasks SET status = 'failed', updated_at = ? WHERE id = ? AND user_id = ? AND status != 'completed'")
+      const failureStatus = await step.do("persist-task-failure", async () => {
+        if (await isTaskCancellationRequested(this.env, taskId, userId)) {
+          await persistTaskCancelled(this.env, taskId, userId);
+          return "cancelled";
+        }
+        await this.env.DB?.prepare("UPDATE agent_tasks SET status = 'failed', updated_at = ? WHERE id = ? AND user_id = ? AND status NOT IN ('completed','cancelled','cancelling') AND cancel_requested_at IS NULL")
           .bind(new Date().toISOString(), taskId, userId).run();
         await this.env.DB?.prepare(
           "INSERT OR IGNORE INTO agent_lessons (id, user_id, source_task_id, lesson, sentiment, created_at) VALUES (?, ?, ?, ?, 'improve', ?)"
@@ -287,8 +395,9 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
             reason: cleanupError instanceof Error ? cleanupError.message : "cleanup_failed"
           });
         }
-        return { status: "failed" };
+        return "failed";
       });
+      if (failureStatus === "cancelled") return { taskId, status: "cancelled" };
       console.error("Durable task workflow failed", { taskId, reason: category });
       throw error;
     }
