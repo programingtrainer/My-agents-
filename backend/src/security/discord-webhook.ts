@@ -24,7 +24,7 @@ export function parseDiscordWebhookUrl(value: string): URL | null {
 }
 
 const secretPattern =
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|https:\/\/discord(?:app)?\.com\/api\/webhooks\/[0-9]+\//i;
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|[0-9]{6,}:[A-Za-z0-9_-]{30,}|https:\/\/discord(?:app)?\.com\/api\/webhooks\/[0-9]+\//i;
 
 export function validateDiscordMessage(value: unknown): DiscordMessageValidation {
   if (typeof value !== "string") return { ok: false, error: "invalid_discord_message" };
