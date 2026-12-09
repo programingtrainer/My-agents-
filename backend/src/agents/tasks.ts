@@ -45,15 +45,19 @@ async function reconcileCancellationTooLate(
   now: string
 ): Promise<"completed" | "failed"> {
   const status = workflowStatus === "complete" && result ? "completed" : "failed";
-  await env.DB?.batch([
+  const statements = [
     env.DB!.prepare(
       "UPDATE agent_tasks SET status = ?, cancel_state = 'none', cancel_requested_at = NULL, cancel_reason = ?, updated_at = ? WHERE id = ? AND user_id = ? AND cancel_state = 'requested'"
     ).bind(status, "workflow_" + workflowStatus + "_before_termination", now, taskId, userId),
-    env.DB!.prepare(
+    env.DB!.prepare("DELETE FROM agent_task_context WHERE task_id = ? AND user_id = ?").bind(taskId, userId)
+  ];
+  if (status === "failed") {
+    statements.push(env.DB!.prepare(
       "UPDATE agent_task_steps SET status = 'failed', error = 'workflow_ended_before_cancellation', updated_at = ? " +
       "WHERE task_id = ? AND user_id = ? AND status IN ('pending','running')"
-    ).bind(now, taskId, userId)
-  ]);
+    ).bind(now, taskId, userId));
+  }
+  await env.DB?.batch(statements);
   return status;
 }
 
