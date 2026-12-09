@@ -255,7 +255,7 @@ fun MyAgentsApp(){
  }}
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
   PageHeader(s("موافقات إجراءات الوكلاء","AGENT ACTION APPROVALS"),back)
-  Text(s("لا ينفذ الوكلاء أي إجراء خارجي دون موافقتك. تعديلات GitHub تُرفع على فرع مستقل ولا تُدمج إلى main. رسائل Discord تُرسل إلى Webhook المحفوظ فقط بعد مراجعة النص والموافقة.","Agents cannot perform external actions without your approval. GitHub changes go to a separate branch and are never merged into main. Discord messages are sent only to your saved webhook after you review and approve the exact text."),color=muted,style=MaterialTheme.typography.bodySmall)
+  Text(s("لا ينفذ الوكلاء أي إجراء خارجي دون موافقتك. تعديلات GitHub تُرفع على فرع مستقل ولا تُدمج إلى main. رسائل Discord وTelegram لا تُرسل إلا بعد مراجعة النص والوجهة والموافقة.","Agents cannot perform external actions without your approval. GitHub changes go to a separate branch and are never merged into main. Discord and Telegram messages are sent only after you review the exact text and destination and approve."),color=muted,style=MaterialTheme.typography.bodySmall)
   if(note!=null)Surface(color=Color(0xFF172B3D),shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()){
    Text(note!!,Modifier.padding(11.dp),color=cyan,style=MaterialTheme.typography.bodySmall)
   }
