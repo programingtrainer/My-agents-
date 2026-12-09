@@ -77,7 +77,7 @@ export default {
     const routerResponse = await handleRouter(request, env, url.pathname);
     if (routerResponse) return routerResponse;
 
-    if (url.pathname.startsWith("/v1/providers/keys")) {
+    if (url.pathname.startsWith("/v1/providers/keys") || url.pathname.startsWith("/v1/providers/validate/")) {
       const keyResponse = await handleUserProviderKeys(request, env, url.pathname);
       if (keyResponse) return keyResponse;
     }
