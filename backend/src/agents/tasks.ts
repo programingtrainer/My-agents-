@@ -24,15 +24,26 @@ type TaskStepProgressRow = {
 
 async function finalizeTaskCancellation(env: Env, taskId: string, userId: string, now: string): Promise<void> {
   if (!env.DB) return;
+  const updated = await env.DB.prepare(
+    "UPDATE agent_tasks SET cancel_state = 'cancelled', cancelled_at = COALESCE(cancelled_at, ?), cancel_reason = COALESCE(cancel_reason, 'user_requested'), updated_at = ? " +
+    "WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running') AND cancel_state = 'requested'"
+  ).bind(now, now, taskId, userId).run();
+  if ((updated.meta?.changes ?? 0) !== 1) {
+    const latest = await env.DB.prepare("SELECT status, cancel_state FROM agent_tasks WHERE id = ? AND user_id = ?")
+      .bind(taskId, userId).first<{ status: string; cancel_state: string }>();
+    if (latest && (latest.status === "completed" || latest.status === "failed") && latest.cancel_state === "requested") {
+      await env.DB.prepare(
+        "UPDATE agent_tasks SET cancel_state = 'none', cancel_requested_at = NULL, cancel_reason = 'workflow_finished_before_termination', updated_at = ? WHERE id = ? AND user_id = ? AND cancel_state = 'requested'"
+      ).bind(now, taskId, userId).run();
+      return;
+    }
+    if (!latest || latest.cancel_state !== "cancelled") return;
+  }
   await env.DB.batch([
-    env.DB.prepare(
-      "UPDATE agent_tasks SET cancel_state = 'cancelled', cancelled_at = COALESCE(cancelled_at, ?), cancel_reason = COALESCE(cancel_reason, 'user_requested'), updated_at = ? " +
-      "WHERE id = ? AND user_id = ? AND cancel_state = 'requested'"
-    ).bind(now, now, taskId, userId),
     env.DB.prepare("DELETE FROM agent_task_context WHERE task_id = ? AND user_id = ?").bind(taskId, userId),
     env.DB.prepare(
-      "INSERT INTO agent_operations_events (id, user_id, task_id, event_type, details_json, created_at) VALUES (?, ?, ?, 'task_cancelled', ?, ?)"
-    ).bind(crypto.randomUUID(), userId, taskId, JSON.stringify({ reason: "user_requested" }), now)
+      "INSERT OR IGNORE INTO agent_operations_events (id, user_id, task_id, event_type, details_json, created_at) VALUES (?, ?, ?, 'task_cancelled', ?, ?)"
+    ).bind("task-cancelled-" + taskId, userId, taskId, JSON.stringify({ reason: "user_requested" }), now)
   ]);
 }
 
