@@ -160,6 +160,52 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
     }
   }
 
+  const retryMatch = /^\/v1\/tasks\/([a-f0-9-]+)\/retry$/.exec(pathname);
+  if (retryMatch && request.method === "POST") {
+    const source = await env.DB.prepare(
+      "SELECT id, title, prompt, status FROM agent_tasks WHERE id = ? AND user_id = ?"
+    ).bind(retryMatch[1], user.id).first<{ id: string; title: string; prompt: string; status: string }>();
+    if (!source) return json({ error: "Task not found" }, 404);
+    if (source.status !== "failed") return json({ error: "Only failed tasks can be retried" }, 409);
+    if (source.prompt.includes("[Attached text files:")) {
+      return json({
+        error: "task_requires_reattachment",
+        message: "This task used text attachments. Create a new task and attach those files again before retrying."
+      }, 409);
+    }
+    const taskId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const title = ("Retry: " + source.title).slice(0, 120);
+    const inserted = await env.DB.prepare(
+      "INSERT OR IGNORE INTO agent_tasks (id, user_id, title, prompt, status, created_at, updated_at, retry_of_task_id) " +
+      "SELECT ?, ?, ?, ?, 'queued', ?, ?, ? " +
+      "WHERE (SELECT COUNT(*) FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running')) < 3 " +
+      "AND NOT EXISTS (SELECT 1 FROM agent_tasks WHERE retry_of_task_id = ? AND status IN ('queued','planning','running'))"
+    ).bind(taskId, user.id, title, source.prompt, now, now, source.id, user.id, source.id).run();
+    if ((inserted.meta?.changes ?? 0) !== 1) {
+      const active = await env.DB.prepare(
+        "SELECT COUNT(*) AS count FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running')"
+      ).bind(user.id).first<{ count: number }>();
+      if (Number(active?.count || 0) >= 3) {
+        return json({ error: "active_task_limit_reached", activeTaskLimit: 3 }, 429);
+      }
+      return json({ error: "retry_already_running", message: "A retry for this task is already active." }, 409);
+    }
+    if (!env.TASK_WORKFLOW) {
+      await updateTask(env, taskId, user.id, "failed");
+      return json({ error: "Durable task execution is not configured" }, 503);
+    }
+    try {
+      await env.TASK_WORKFLOW.create({ id: taskId, params: { taskId, userId: user.id } });
+      return json({ ok: true, taskId, status: "queued", title, retryOfTaskId: source.id }, 202);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "workflow_start_failed";
+      await updateTask(env, taskId, user.id, "failed");
+      console.error("Could not start task retry workflow", { taskId, reason: message.slice(0, 160) });
+      return json({ error: "task_workflow_start_failed", taskId }, 503);
+    }
+  }
+
   const feedbackMatch = /^\/v1\/tasks\/([a-f0-9-]+)\/feedback$/.exec(pathname);
   if (feedbackMatch && request.method === "POST") {
     let body: Record<string, unknown>;
@@ -190,7 +236,7 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
   const taskMatch = /^\/v1\/tasks\/([a-f0-9-]+)$/.exec(pathname);
   if (taskMatch && request.method === "GET") {
     const task = await env.DB.prepare(
-      "SELECT id, title, prompt, status, plan_json, result, review_json, created_at, updated_at FROM agent_tasks WHERE id = ? AND user_id = ?"
+      "SELECT id, title, prompt, status, retry_of_task_id, plan_json, result, review_json, created_at, updated_at FROM agent_tasks WHERE id = ? AND user_id = ?"
     ).bind(taskMatch[1], user.id).first<TaskRow>();
     if (!task) return json({ error: "Task not found" }, 404);
     const steps = await env.DB.prepare(
@@ -210,7 +256,7 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
 
   if (pathname === "/v1/tasks" && request.method === "GET") {
     const rows = await env.DB.prepare(
-      "SELECT t.id, t.title, t.status, t.created_at, t.updated_at, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id) AS total_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'completed') AS completed_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'running') AS running_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'failed') AS failed_steps FROM agent_tasks t WHERE t.user_id = ? ORDER BY t.created_at DESC LIMIT 50"
+      "SELECT t.id, t.title, t.status, t.retry_of_task_id, t.created_at, t.updated_at, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id) AS total_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'completed') AS completed_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'running') AS running_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'failed') AS failed_steps FROM agent_tasks t WHERE t.user_id = ? ORDER BY t.created_at DESC LIMIT 50"
     ).bind(user.id).all();
     const active = await env.DB.prepare(
       "SELECT COUNT(*) AS active_count FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running')"
