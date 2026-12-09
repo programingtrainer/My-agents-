@@ -109,7 +109,7 @@ export default {
       ];
       // A saved credential is not proof that an integration is implemented or
       // that the remote service accepted the credential. Keep these states separate.
-      const available = new Set(["openai", "gemini", "groq", "github", "tavily", "discord", "telegram"]);
+      const available = new Set(["openai", "gemini", "groq", "github", "tavily", "discord", "telegram", "slack"]);
       return json({
         providers: Object.fromEntries(providerIds.map((provider) => [provider, configured.has(provider)])),
         credentials: Object.fromEntries(providerIds.map((provider) => [provider, configured.has(provider)])),
