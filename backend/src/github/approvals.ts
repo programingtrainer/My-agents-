@@ -127,7 +127,7 @@ async function sendDiscordWebhookMessage(webhookValue: string, content: string):
     webhook.protocol !== "https:" ||
     !["discord.com", "discordapp.com"].includes(webhook.hostname) ||
     !/^\/api\/webhooks\/[0-9]+\/[A-Za-z0-9._-]+$/.test(webhook.pathname) ||
-    webhook.username || webhook.password || webhook.hash
+    webhook.username || webhook.password || webhook.port || webhook.search || webhook.hash
   ) throw new Error("discord_webhook_invalid");
 
   webhook.searchParams.set("wait", "true");
