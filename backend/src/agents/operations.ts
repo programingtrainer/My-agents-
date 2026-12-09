@@ -83,7 +83,7 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
       "UPDATE agent_action_approvals SET status = 'expired', updated_at = ? WHERE status = 'pending' AND expires_at <= ?"
     ).bind(nowIso, nowIso),
     env.DB.prepare(
-      "UPDATE agent_action_approvals SET status = CASE WHEN provider = 'discord' THEN 'unknown' ELSE 'failed' END, " +
+      "UPDATE agent_action_approvals SET status = CASE WHEN provider IN ('discord','telegram') THEN 'unknown' ELSE 'failed' END, " +
       "result_json = CASE WHEN provider = 'discord' THEN ? ELSE ? END, updated_at = ? " +
       "WHERE status = 'executing' AND updated_at < ?"
     ).bind(
