@@ -723,6 +723,27 @@ fun MyAgentsApp(){
    }catch(e:Exception){note=e.message}
   }
  }
+ fun retryTask(id:String){
+  if(busy)return
+  scope.launch{
+   busy=true;note=null;result=null;agentReports=emptyList()
+   try{
+    val response=ApiClient.request("POST","/v1/tasks/"+id+"/retry",JSONObject(),token)
+    val newId=response.optString("taskId").takeIf{it.isNotBlank()&&it!="null"}
+    if(newId==null)throw IllegalStateException(s("لم يتم إنشاء إعادة المحاولة.","Retry was not created."))
+    taskId=newId
+    taskDetail=null
+    rated=false
+    correction=""
+    note=s("تم إنشاء محاولة جديدة وربطها بالمهمة الأصلية.","A new attempt was created and linked to the original task.")
+    loadHistory()
+    loadDetail(newId)
+   }catch(e:Exception){
+    note=e.message?:s("تعذرت إعادة تشغيل المهمة.","Could not retry the task.")
+    runCatching{loadHistory()}
+   }finally{busy=false}
+  }
+ }
  val liveProgress=taskDetail?.optJSONObject("progress")
  val total=liveProgress?.optInt("total",0)?:0
  val completed=liveProgress?.optInt("completed",0)?:0
@@ -755,6 +776,19 @@ fun MyAgentsApp(){
   }
   if(note!=null)Text(note!!,color=if(result!=null)green else Color(0xFFFFC46B),style=MaterialTheme.typography.bodySmall)
   if(taskDetail!=null){
+   val detailTask=taskDetail?.optJSONObject("task")
+   val detailStatus=detailTask?.optString("status")
+   val detailPrompt=detailTask?.optString("prompt").orEmpty()
+   val requiresReattachment=detailPrompt.contains("[Attached text files:")
+   if(detailStatus=="failed"){
+    if(requiresReattachment){
+     Text(s("هذه المهمة اعتمدت على ملفات مرفقة انتهى تخزينها المؤقت. أنشئ مهمة جديدة وأرفق الملفات مرة أخرى.","This task used temporary attachments that have expired. Create a new task and attach the files again."),color=Color(0xFFFFB36B),style=MaterialTheme.typography.bodySmall)
+    }else{
+     Button({taskId?.let{retryTask(it)}},Modifier.fillMaxWidth(),enabled=!busy&&activeTaskCount<activeTaskLimit,shape=RoundedCornerShape(12.dp)){
+      Text(s("إعادة تشغيل المهمة","RETRY FAILED TASK"))
+     }
+    }
+   }
    val steps=taskDetail?.optJSONArray("steps")
    if((steps?.length()?:0)>0){
     Text(s("حالة الوكلاء","AGENT EXECUTION STATUS"),color=cyan,fontWeight=FontWeight.Bold)
