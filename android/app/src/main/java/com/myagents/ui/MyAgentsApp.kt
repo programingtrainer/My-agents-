@@ -977,7 +977,8 @@ fun MyAgentsApp(){
       }
      }.also{if(it.length>8000)throw IllegalArgumentException("Message plus attachments exceeds the 8,000-character limit.")}
     }
-    val r=ApiClient.request("POST","/v1/agents/"+agent.id+"/chat",JSONObject().put("prompt",text),token)
+    val displayPrompt=displayText+if(selectedAttachments.isNotEmpty()) "\n[Attached text files: "+selectedAttachments.joinToString(", "){it.name.take(100)}+"]" else ""
+    val r=ApiClient.request("POST","/v1/agents/"+agent.id+"/chat",JSONObject().put("prompt",text).put("displayPrompt",displayPrompt),token)
     val u=r.optJSONObject("userMessage")
     val a=r.optJSONObject("assistantMessage")
     val userContent=u?.optString("content").orEmpty()
