@@ -14,6 +14,9 @@ type ApprovalPayload = {
   files?: Array<{ path: string; content: string }>;
   content?: string;
   webhookFingerprint?: string;
+  tokenFingerprint?: string;
+  chatId?: string;
+  text?: string;
 };
 
 async function fingerprint(value: string): Promise<string> {
@@ -127,6 +130,103 @@ export async function createDiscordApproval(
   };
 }
 
+export async function createTelegramApproval(
+  env: Env,
+  userId: string,
+  agentId: string,
+  args: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  if (!env.DB) throw new Error("approval_storage_unavailable");
+  if (!env.USER_KEYS_ENCRYPTION_KEY) throw new Error("tool_storage_unavailable");
+  const credential = await env.DB.prepare(
+    "SELECT encrypted_key, iv, validation_status FROM user_integrations WHERE user_id = ? AND provider = 'telegram'"
+  ).bind(userId).first<{ encrypted_key: string; iv: string; validation_status: string }>();
+  if (!credential) throw new Error("missing_telegram_key");
+  if (credential.validation_status !== "valid") throw new Error("telegram_bot_not_validated");
+  const botToken = await decryptProviderKey(
+    credential.encrypted_key, credential.iv, userId, "telegram", env.USER_KEYS_ENCRYPTION_KEY
+  );
+  const tokenFingerprint = await fingerprint(botToken);
+
+  const chatId = typeof args.chat_id === "string" ? args.chat_id.trim() : "";
+  if (!/^(?:-?[0-9]{1,20}|@[A-Za-z0-9_]{5,32})$/.test(chatId)) {
+    throw new Error("invalid_telegram_chat_id");
+  }
+  const message = typeof args.text === "string" ? args.text.trim() : "";
+  if (!message || message.length > 4096) throw new Error("invalid_telegram_message");
+  const secretPattern = /-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|[0-9]{6,}:[A-Za-z0-9_-]{30,}|https:\/\/discord(?:app)?\.com\/api\/webhooks\/[0-9]+\//i;
+  if (secretPattern.test(message)) throw new Error("telegram_message_contains_secret");
+  const summary = (typeof args.summary === "string"
+    ? args.summary.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 180)
+    : "") || "Telegram message proposal";
+
+  const id = crypto.randomUUID();
+  const now = new Date();
+  const createdAt = now.toISOString();
+  const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
+  const payload: ApprovalPayload = { chatId, text: message, tokenFingerprint };
+  const inserted = await env.DB.prepare(
+    "INSERT INTO agent_action_approvals (id, user_id, agent_id, provider, action_type, repository, summary, payload_json, status, created_at, updated_at, expires_at) " +
+    "SELECT ?, ?, ?, 'telegram', 'send_message', 'Telegram', ?, ?, 'pending', ?, ?, ? " +
+    "WHERE (SELECT COUNT(*) FROM agent_action_approvals WHERE user_id = ? AND status IN ('pending','executing')) < 20"
+  ).bind(id, userId, agentId, summary, JSON.stringify(payload), createdAt, createdAt, expiresAt, userId).run();
+  if ((inserted.meta?.changes ?? 0) !== 1) throw new Error("approval_queue_full");
+
+  return {
+    approvalId: id,
+    status: "pending_approval",
+    provider: "telegram",
+    chatId,
+    summary,
+    messageLength: message.length,
+    expiresAt,
+    note: "No Telegram message has been sent. The user must approve this proposal first."
+  };
+}
+
+async function sendTelegramMessage(
+  botToken: string,
+  chatId: string,
+  text: string
+): Promise<Record<string, unknown>> {
+  if (!/^\d{6,}:[A-Za-z0-9_-]{30,}$/.test(botToken)) throw new Error("telegram_bot_token_invalid");
+  let response: Response;
+  try {
+    response = await fetch("https://api.telegram.org/bot" + botToken + "/sendMessage", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text,
+        link_preview_options: { is_disabled: true }
+      }),
+      redirect: "error",
+      signal: AbortSignal.timeout(10000)
+    });
+  } catch {
+    throw new Error("telegram_send_outcome_unknown");
+  }
+
+  let result: Record<string, unknown>;
+  try { result = await response.json() as Record<string, unknown>; }
+  catch {
+    if (response.status === 429) throw new Error("telegram_rate_limited");
+    throw new Error("telegram_send_outcome_unknown");
+  }
+  if (response.status === 429 || result.error_code === 429) throw new Error("telegram_rate_limited");
+  if (response.status >= 500) throw new Error("telegram_send_outcome_unknown");
+  if (!response.ok || result.ok !== true) throw new Error("telegram_send_rejected");
+
+  const message = result.result as Record<string, unknown> | undefined;
+  const chat = message?.chat as Record<string, unknown> | undefined;
+  if (!message || message.message_id === undefined) throw new Error("telegram_send_outcome_unknown");
+  return {
+    provider: "telegram",
+    messageId: String(message.message_id),
+    chatId: String(chat?.id ?? chatId)
+  };
+}
+
 async function sendDiscordWebhookMessage(webhookValue: string, content: string): Promise<Record<string, unknown>> {
   const webhook = parseDiscordWebhookUrl(webhookValue);
   if (!webhook) throw new Error("discord_webhook_invalid");
@@ -199,7 +299,8 @@ export async function handleGitHubApprovals(
           path: String(file.path || ""),
           content: ["pending", "failed", "executing", "unknown"].includes(row.status) ? String(file.content || "") : ""
         })) : [],
-        messageContent: payload.content || "",
+        messageContent: payload.content || payload.text || "",
+        messageTarget: payload.chatId || "",
         status: row.status,
         result,
         createdAt: row.created_at,
@@ -250,12 +351,12 @@ export async function handleGitHubApprovals(
     return json({ ok: true, approvalId: approval.id, status: "rejected" });
   }
 
-  if (approval.provider !== "github" && approval.provider !== "discord") {
+  if (approval.provider !== "github" && approval.provider !== "discord" && approval.provider !== "telegram") {
     return json({ error: "unsupported_approval_provider" }, 422);
   }
   if (
     (approval.provider === "github" && approval.action_type !== "commit_files") ||
-    (approval.provider === "discord" && approval.action_type !== "send_message")
+    (approval.provider !== "github" && approval.action_type !== "send_message")
   ) return json({ error: "unsupported_approval_action" }, 422);
 
   const credential = await env.DB.prepare(
@@ -265,10 +366,17 @@ export async function handleGitHubApprovals(
     error: "missing_integration_connection",
     message: approval.provider === "github"
       ? "Connect GitHub in API Center before approving repository changes."
-      : "Connect a Discord webhook in API Center before approving messages."
+      : approval.provider === "discord"
+        ? "Connect a Discord webhook in API Center before approving messages."
+        : "Connect a Telegram bot token in API Center before approving messages."
   }, 409);
-  if (approval.provider === "discord" && credential.validation_status !== "valid") {
-    return json({ error: "discord_webhook_not_validated", message: "Validate the Discord webhook in API Center before sending." }, 409);
+  if (approval.provider !== "github" && credential.validation_status !== "valid") {
+    return json({
+      error: approval.provider === "discord" ? "discord_webhook_not_validated" : "telegram_bot_not_validated",
+      message: approval.provider === "discord"
+        ? "Validate the Discord webhook in API Center before sending."
+        : "Validate the Telegram bot token in API Center before sending."
+    }, 409);
   }
 
   let payload: ApprovalPayload;
@@ -283,6 +391,14 @@ export async function handleGitHubApprovals(
     )) {
       throw new Error("invalid_discord_payload");
     }
+    if (approval.provider === "telegram" && (
+      typeof payload.text !== "string" || !payload.text.trim() || payload.text.length > 4096 ||
+      typeof payload.chatId !== "string" ||
+      !/^(?:-?[0-9]{1,20}|@[A-Za-z0-9_]{5,32})$/.test(payload.chatId) ||
+      typeof payload.tokenFingerprint !== "string"
+    )) {
+      throw new Error("invalid_telegram_payload");
+    }
   } catch {
     await env.DB.prepare(
       "UPDATE agent_action_approvals SET status = 'failed', result_json = ?, updated_at = ? WHERE id = ? AND user_id = ?"
@@ -291,20 +407,31 @@ export async function handleGitHubApprovals(
   }
 
   let discordWebhookUrl: string | null = null;
-  if (approval.provider === "discord") {
+  let telegramBotToken: string | null = null;
+  if (approval.provider === "discord" || approval.provider === "telegram") {
     try {
-      discordWebhookUrl = await decryptProviderKey(
-        credential.encrypted_key, credential.iv, user.id, "discord", env.USER_KEYS_ENCRYPTION_KEY
+      const integrationKey = await decryptProviderKey(
+        credential.encrypted_key, credential.iv, user.id, approval.provider, env.USER_KEYS_ENCRYPTION_KEY
       );
-      if (await fingerprint(discordWebhookUrl) !== payload.webhookFingerprint) {
-        await env.DB.prepare(
-          "UPDATE agent_action_approvals SET status = 'expired', result_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('pending','failed')"
-        ).bind(JSON.stringify({ error: "discord_webhook_changed" }), now, approval.id, user.id).run();
-        return json({ error: "discord_webhook_changed", message: "The configured Discord webhook changed after this proposal was created. Ask the agent to create a new proposal." }, 409);
+      if (approval.provider === "discord") {
+        discordWebhookUrl = integrationKey;
+        if (await fingerprint(integrationKey) !== payload.webhookFingerprint) {
+          await env.DB.prepare(
+            "UPDATE agent_action_approvals SET status = 'expired', result_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('pending','failed')"
+          ).bind(JSON.stringify({ error: "discord_webhook_changed" }), now, approval.id, user.id).run();
+          return json({ error: "discord_webhook_changed", message: "The configured Discord webhook changed after this proposal was created. Ask the agent to create a new proposal." }, 409);
+        }
+      } else {
+        telegramBotToken = integrationKey;
+        if (await fingerprint(integrationKey) !== payload.tokenFingerprint) {
+          await env.DB.prepare(
+            "UPDATE agent_action_approvals SET status = 'expired', result_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('pending','failed')"
+          ).bind(JSON.stringify({ error: "telegram_bot_changed" }), now, approval.id, user.id).run();
+          return json({ error: "telegram_bot_changed", message: "The configured Telegram bot changed after this proposal was created. Ask the agent to create a new proposal." }, 409);
+        }
       }
-    } catch (error) {
-      if (error instanceof Error && error.message === "discord_webhook_changed") throw error;
-      return json({ error: "discord_webhook_unavailable", message: "Could not verify the configured Discord webhook." }, 503);
+    } catch {
+      return json({ error: "integration_credential_unavailable", message: "Could not verify the configured messaging integration." }, 503);
     }
   }
 
@@ -315,11 +442,12 @@ export async function handleGitHubApprovals(
   // A stale Discord send has an unknowable delivery outcome. Unlike GitHub's
   // idempotent proposal branch, retrying a webhook POST could publish a duplicate.
   // Close it as unknown instead of reclaiming the execution lease.
-  if (approval.provider === "discord" && staleExecution) {
+  if ((approval.provider === "discord" || approval.provider === "telegram") && staleExecution) {
+    const unknownError = approval.provider + "_send_outcome_unknown";
     const markedUnknown = await env.DB.prepare(
       "UPDATE agent_action_approvals SET status = 'unknown', result_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'executing' AND updated_at = ?"
     ).bind(
-      JSON.stringify({ error: "discord_send_outcome_unknown" }),
+      JSON.stringify({ error: unknownError }),
       now,
       approval.id,
       user.id,
@@ -329,9 +457,9 @@ export async function handleGitHubApprovals(
       return json({ error: "Approval state changed; refresh before continuing" }, 409);
     }
     return json({
-      error: "discord_send_outcome_unknown",
+      error: unknownError,
       status: "unknown",
-      message: "The previous send may already have reached Discord. Check the channel manually; this request will not be resent."
+      message: "The previous message may already have been delivered. Check the destination manually; this request will not be sent again."
     }, 409);
   }
 
@@ -357,8 +485,10 @@ export async function handleGitHubApprovals(
       result = await commitApprovedGitHubFiles(
         token, owner, repo, payload.files || [], payload.commitMessage || "", approval.id
       );
-    } else {
+    } else if (approval.provider === "discord") {
       result = await sendDiscordWebhookMessage(discordWebhookUrl || "", payload.content || "");
+    } else {
+      result = await sendTelegramMessage(telegramBotToken || "", payload.chatId || "", payload.text || "");
     }
     const completedAt = new Date().toISOString();
     await env.DB.prepare(
@@ -367,12 +497,12 @@ export async function handleGitHubApprovals(
     return json({ ok: true, approvalId: approval.id, status: "executed", result });
   } catch (error) {
     const message = error instanceof Error ? error.message : "approval_execution_failed";
-    const uncertainDiscordSend = message === "discord_send_outcome_unknown";
-    const errorCode = message.startsWith("github_") || message.startsWith("discord_") ? message.split(":")[0] : message.slice(0, 80);
+    const uncertainExternalSend = message === "discord_send_outcome_unknown" || message === "telegram_send_outcome_unknown";
+    const errorCode = message.startsWith("github_") || message.startsWith("discord_") || message.startsWith("telegram_") ? message.split(":")[0] : message.slice(0, 80);
     await env.DB.prepare(
       "UPDATE agent_action_approvals SET status = ?, result_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'executing'"
     ).bind(
-      uncertainDiscordSend ? "unknown" : "failed",
+      uncertainExternalSend ? "unknown" : "failed",
       JSON.stringify({ error: errorCode }),
       new Date().toISOString(),
       approval.id,
@@ -384,17 +514,20 @@ export async function handleGitHubApprovals(
     if (message === "github_approval_branch_conflict") {
       return json({ error: "github_approval_branch_conflict", message: "The approval branch already contains different changes. Review it in GitHub before retrying." }, 409);
     }
-    if (message === "discord_send_outcome_unknown") {
-      return json({ error: "discord_send_outcome_unknown", message: "Discord did not confirm whether the message was sent. Check the target channel before taking any further action; automatic retry is disabled to avoid duplicates." }, 502);
+    if (message === "discord_send_outcome_unknown" || message === "telegram_send_outcome_unknown") {
+      return json({ error: message, message: "The messaging service did not confirm delivery. Check the destination before taking any further action; automatic retry is disabled to avoid duplicates." }, 502);
     }
-    if (message === "discord_rate_limited") {
-      return json({ error: "discord_rate_limited", message: "Discord rate-limited the send. The message was not accepted; wait before retrying." }, 429);
+    if (message === "discord_rate_limited" || message === "telegram_rate_limited") {
+      return json({ error: message, message: "The messaging service rate-limited the send. The message was not accepted; wait before retrying." }, 429);
     }
     if (message.startsWith("discord_send_rejected_")) {
       return json({ error: "discord_send_rejected", message: "Discord rejected the message. Check the webhook and message content before retrying." }, 422);
     }
-    if (approval.provider === "discord") {
-      return json({ error: "discord_approval_execution_failed", message: "Discord could not send the approved message." }, 502);
+    if (message === "telegram_send_rejected") {
+      return json({ error: "telegram_send_rejected", message: "Telegram rejected the message or chat target. Check the chat ID and bot access before retrying." }, 422);
+    }
+    if (approval.provider === "discord" || approval.provider === "telegram") {
+      return json({ error: approval.provider + "_approval_execution_failed", message: "The messaging service could not send the approved message." }, 502);
     }
     return json({ error: "github_approval_execution_failed", message: "GitHub could not apply the approved proposal. The default branch was not modified; you can review the request and retry if appropriate." }, 502);
   }
