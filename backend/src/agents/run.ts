@@ -3,7 +3,7 @@ import { requireUser } from "../auth/routes";
 import { AGENTS, getAgent } from "./registry";
 import { decryptProviderKey } from "../security/provider-keys";
 import { retrieveAgentMemory, retrieveAgentLessons } from "./memory";
-import { createDiscordApproval, createGitHubApproval, createTelegramApproval } from "../github/approvals";
+import { createDiscordApproval, createGitHubApproval, createSlackApproval, createTelegramApproval } from "../github/approvals";
 
 type Brain = "openai" | "gemini" | "groq";
 const brains = new Set<Brain>(["openai", "gemini", "groq"]);
@@ -106,6 +106,9 @@ function roleInstructions(agentId: string, original: string): string {
       : "",
     agent?.allowedTools.includes("telegram_propose_message")
       ? "You may draft a single Telegram message only by using the telegram_propose_message tool. Output ONLY JSON: {\"tool\":\"telegram_propose_message\",\"arguments\":{\"summary\":\"short purpose of the message\",\"chat_id\":\"numeric chat ID or @channelusername\",\"text\":\"complete message text\"}}. This creates a pending approval request only; it does NOT send anything. Only prepare a message when the user explicitly asks. Never create bulk or repeated messages. If the user has not provided a chat ID or @channelusername, ask for it; never guess a destination. The user must review and approve the exact text and destination before sending. Never include private data, secrets, API keys, or bot tokens."
+      : "",
+    agent?.allowedTools.includes("slack_propose_message")
+      ? "You may draft one Slack message only with slack_propose_message. Output ONLY JSON: {\"tool\":\"slack_propose_message\",\"arguments\":{\"summary\":\"short purpose\",\"channel_id\":\"exact Slack conversation ID beginning C, G, or D\",\"text\":\"complete message text\"}}. This creates a pending approval only and sends nothing. Only prepare a message when explicitly asked. Never guess the channel ID, send bulk messages, or use broadcast mentions. The user must review the exact destination and text and approve before sending. Never include secrets or credentials."
       : "",
     agent?.allowedTools.length
       ? "Use only tools explicitly listed in your granted tool permissions. No other external actions are available."
@@ -339,7 +342,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       executedCalls.add(callSignature);
       toolCalls++;
 
-      if (!agent.allowedTools.includes(requested.tool) || !["web_search", "github_read", "github_propose_changes", "discord_propose_message", "telegram_propose_message"].includes(requested.tool)) {
+      if (!agent.allowedTools.includes(requested.tool) || !["web_search", "github_read", "github_propose_changes", "discord_propose_message", "telegram_propose_message", "slack_propose_message"].includes(requested.tool)) {
         await recordToolRun(env, userId, agent.id, requested.tool, "denied", requested.arguments, Date.now(), undefined, "tool_not_granted");
         result = await callBrain(
           provider,
@@ -361,8 +364,10 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
           toolResult = await createGitHubApproval(env, userId, agent.id, requested.arguments);
         } else if (requested.tool === "discord_propose_message") {
           toolResult = await createDiscordApproval(env, userId, agent.id, requested.arguments);
-        } else {
+        } else if (requested.tool === "telegram_propose_message") {
           toolResult = await createTelegramApproval(env, userId, agent.id, requested.arguments);
+        } else {
+          toolResult = await createSlackApproval(env, userId, agent.id, requested.arguments);
         }
         await recordToolRun(env, userId, agent.id, requested.tool, "succeeded", requested.arguments, toolStartedAt, toolResult);
       } catch (toolError) {
@@ -403,7 +408,10 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
     if (message === "missing_github_key") return json({ error: "missing_tool_key", tool: "github_read", provider: "github", message: "Connect GitHub in API Center to enable read-only repository access." }, 409);
     if (message === "missing_discord_key") return json({ error: "missing_tool_key", tool: "discord_propose_message", provider: "discord", message: "Save and validate a Discord webhook URL in API Center before drafting messages." }, 409);
     if (message === "missing_telegram_key") return json({ error: "missing_tool_key", tool: "telegram_propose_message", provider: "telegram", message: "Save and validate a Telegram bot token in API Center before drafting messages." }, 409);
+    if (message === "missing_slack_key") return json({ error: "missing_tool_key", tool: "slack_propose_message", provider: "slack", message: "Save and validate a Slack bot token in API Center before drafting messages." }, 409);
+    if (message === "slack_bot_not_validated") return json({ error: "slack_bot_not_validated", message: "Validate the Slack bot token in API Center before proposing a message." }, 409);
     if (message === "telegram_bot_not_validated") return json({ error: "telegram_bot_not_validated", message: "Validate your Telegram bot token in API Center before proposing a message." }, 409);
+    if (message === "invalid_slack_channel_id" || message === "invalid_slack_message" || message === "slack_message_contains_secret" || message === "slack_message_contains_broadcast_mention") return json({ error: "invalid_tool_arguments", details: message }, 400);
     if (message === "invalid_telegram_chat_id" || message === "invalid_telegram_message" || message === "telegram_message_contains_secret") {
       return json({ error: "invalid_tool_arguments", details: message }, 400);
     }
