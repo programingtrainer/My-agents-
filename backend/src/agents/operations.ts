@@ -37,7 +37,6 @@ function recoveryErrorCode(error: { name?: string; message?: string } | undefine
 
 async function chooseRecoveryPoint(env: Env, task: StaleTask): Promise<RecoveryPoint> {
   if (!task.plan_json) return { stepName: "load-task", taskStatus: "planning" };
-  if (task.result) return { stepName: "persist-final-result", taskStatus: "running" };
 
   let plan: { steps?: Array<{ agentId?: string }> };
   try {
@@ -55,6 +54,7 @@ async function chooseRecoveryPoint(env: Env, task: StaleTask): Promise<RecoveryP
     sequence_no: number; agent_id: string; status: string; result: string | null;
   }>();
   const bySequence = new Map((rows.results || []).map((row) => [row.sequence_no, row]));
+  if (bySequence.size === 0) return { stepName: "plan-task", taskStatus: "planning" };
 
   for (let index = 0; index < plan.steps.length; index++) {
     const sequence = index + 1;
@@ -72,7 +72,9 @@ async function chooseRecoveryPoint(env: Env, task: StaleTask): Promise<RecoveryP
     return { stepName: "specialist-" + sequence, taskStatus: "running" };
   }
 
-  return { stepName: "synthesize-task", taskStatus: "running" };
+  // Restart from the last specialist step: it is guaranteed to exist in the
+  // Workflow history, and its D1 completion guard avoids repeating model calls.
+  return { stepName: "specialist-" + plan.steps.length, taskStatus: "running" };
 }
 
 async function recordRecoveryEvent(
