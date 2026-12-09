@@ -47,7 +47,7 @@ function extractJson(text: string): unknown {
 function validatePlan(value: unknown): PlanStep[] {
   if (!value || typeof value !== "object") throw new Error("planner_invalid_plan");
   const steps = (value as { steps?: unknown }).steps;
-  if (!Array.isArray(steps) || steps.length < 1 || steps.length > 3) throw new Error("planner_invalid_steps");
+  if (!Array.isArray(steps) || steps.length < 1 || steps.length > 12) throw new Error("planner_invalid_steps");
   const seen = new Set<string>();
   const parsed = steps.map((raw, index) => {
     if (!raw || typeof raw !== "object") throw new Error("planner_invalid_step");
@@ -60,7 +60,7 @@ function validatePlan(value: unknown): PlanStep[] {
       throw new Error("planner_selected_unavailable_agent");
     }
     if (!objective || objective.length > 1200 || seen.has(agentId)) throw new Error("planner_invalid_objective");
-    if (!Number.isInteger(parallelGroup) || (parallelGroup as number) < 0 || (parallelGroup as number) > 2) {
+    if (!Number.isInteger(parallelGroup) || (parallelGroup as number) < 0 || (parallelGroup as number) > 3) {
       throw new Error("planner_invalid_parallel_group");
     }
     seen.add(agentId);
@@ -76,7 +76,7 @@ function validatePlan(value: unknown): PlanStep[] {
   if (order.some((group, index) => index > 0 && group !== order[index - 1] + 1)) {
     throw new Error("planner_parallel_groups_must_be_contiguous");
   }
-  if ([...sizes.values()].some((size) => size > 2)) throw new Error("planner_parallel_limit_exceeded");
+  if ([...sizes.values()].some((size) => size > 4)) throw new Error("planner_parallel_limit_exceeded");
   return parsed;
 }
 
