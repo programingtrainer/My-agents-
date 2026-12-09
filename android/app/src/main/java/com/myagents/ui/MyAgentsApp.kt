@@ -252,14 +252,14 @@ fun MyAgentsApp(){
   busyId=null
  }}
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
-  PageHeader(s("موافقات تعديلات GitHub","GITHUB CHANGE APPROVALS"),back)
-  Text(s("الوكلاء لا يكتبون في المستودع مباشرة. راجع محتوى كل ملف؛ قد ينشئ أو يستبدل ملفًا بالمسار نفسه. الموافقة تنشئ فرعًا مستقلًا فقط ولا تدمج إلى main.","Agents cannot write directly to your repository. Review every file; a proposal may create or replace a file at the same path. Approval creates a separate branch and never merges into main."),color=muted,style=MaterialTheme.typography.bodySmall)
+  PageHeader(s("موافقات إجراءات الوكلاء","AGENT ACTION APPROVALS"),back)
+  Text(s("لا ينفذ الوكلاء أي إجراء خارجي دون موافقتك. تعديلات GitHub تُرفع على فرع مستقل ولا تُدمج إلى main. رسائل Discord تُرسل إلى Webhook المحفوظ فقط بعد مراجعة النص والموافقة.","Agents cannot perform external actions without your approval. GitHub changes go to a separate branch and are never merged into main. Discord messages are sent only to your saved webhook after you review and approve the exact text."),color=muted,style=MaterialTheme.typography.bodySmall)
   if(note!=null)Surface(color=Color(0xFF172B3D),shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()){
    Text(note!!,Modifier.padding(11.dp),color=cyan,style=MaterialTheme.typography.bodySmall)
   }
   if(loading)Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){CircularProgressIndicator(color=cyan)}
   else if(approvals.isEmpty())Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){
-   Text(s("لا توجد طلبات تعديل حتى الآن.","There are no change proposals yet."),color=muted)
+   Text(s("لا توجد طلبات موافقة حتى الآن.","There are no approval requests yet."),color=muted)
   }else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(9.dp),contentPadding=PaddingValues(bottom=10.dp)){
    items(approvals,key={it.id}){approval->
     Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(17.dp),elevation=CardDefaults.cardElevation(defaultElevation=3.dp)){
