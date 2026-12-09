@@ -2,6 +2,7 @@ import type { Env } from "../index";
 import { requireUser } from "../auth/routes";
 import { decryptProviderKey } from "../security/provider-keys";
 import { commitApprovedGitHubFiles, validateFiles } from "./repositories";
+import { parseDiscordWebhookUrl, validateDiscordMessage } from "../security/discord-webhook";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
   status,
@@ -97,10 +98,9 @@ export async function createDiscordApproval(
   );
   const webhookFingerprint = await fingerprint(webhookValue);
 
-  const message = typeof args.content === "string" ? args.content.trim() : "";
-  if (!message || message.length > 2000) throw new Error("invalid_discord_message");
-  const secretPattern = /-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|https:\/\/discord(?:app)?\.com\/api\/webhooks\/[0-9]+\//i;
-  if (secretPattern.test(message)) throw new Error("discord_message_contains_secret");
+  const messageValidation = validateDiscordMessage(args.content);
+  if (!messageValidation.ok) throw new Error(messageValidation.error);
+  const message = messageValidation.content;
   const summary = (typeof args.summary === "string"
     ? args.summary.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 180)
     : "") || "Discord message proposal";
@@ -128,15 +128,8 @@ export async function createDiscordApproval(
 }
 
 async function sendDiscordWebhookMessage(webhookValue: string, content: string): Promise<Record<string, unknown>> {
-  let webhook: URL;
-  try { webhook = new URL(webhookValue); }
-  catch { throw new Error("discord_webhook_invalid"); }
-  if (
-    webhook.protocol !== "https:" ||
-    !["discord.com", "discordapp.com"].includes(webhook.hostname) ||
-    !/^\/api\/webhooks\/[0-9]+\/[A-Za-z0-9._-]+$/.test(webhook.pathname) ||
-    webhook.username || webhook.password || webhook.port || webhook.search || webhook.hash
-  ) throw new Error("discord_webhook_invalid");
+  const webhook = parseDiscordWebhookUrl(webhookValue);
+  if (!webhook) throw new Error("discord_webhook_invalid");
 
   webhook.searchParams.set("wait", "true");
   let response: Response;
@@ -285,7 +278,7 @@ export async function handleGitHubApprovals(
       throw new Error("invalid_github_payload");
     }
     if (approval.provider === "discord" && (
-      typeof payload.content !== "string" || !payload.content.trim() || payload.content.length > 2000 ||
+      !validateDiscordMessage(payload.content).ok ||
       typeof payload.webhookFingerprint !== "string"
     )) {
       throw new Error("invalid_discord_payload");
