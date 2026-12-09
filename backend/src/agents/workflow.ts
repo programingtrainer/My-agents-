@@ -53,7 +53,7 @@ async function isTaskCancellationRequested(env: Env, taskId: string, userId: str
   const row = await env.DB?.prepare(
     "SELECT status, cancel_requested_at FROM agent_tasks WHERE id = ? AND user_id = ?"
   ).bind(taskId, userId).first<{ status: string; cancel_requested_at: string | null }>();
-  return !row || row.status === "cancelling" || row.status === "cancelled" || Boolean(row.cancel_requested_at);
+  return Boolean(row && (row.status === "cancelling" || row.status === "cancelled" || row.cancel_requested_at));
 }
 
 async function assertTaskNotCancelled(env: Env, taskId: string, userId: string): Promise<void> {
@@ -237,7 +237,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
             // distinguish genuine inactivity from a long-running active Workflow.
             const startedAt = new Date().toISOString();
             await this.env.DB?.prepare(
-              "UPDATE agent_tasks SET updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('planning','running')"
+              "UPDATE agent_tasks SET updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('planning','running') AND cancel_requested_at IS NULL"
             ).bind(startedAt, taskId, userId).run();
 
             if (!row) {
@@ -254,10 +254,10 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
               return { agentId: agent.id, agentName: agent.name, objective: item.objective, result: row.result };
             }
             await assertDependenciesComplete(this.env, taskId, userId, row.depends_on_json || "[]");
-            const startedAt = new Date().toISOString();
+            const stepStartedAt = new Date().toISOString();
             const updatedStep = await this.env.DB?.prepare(
               "UPDATE agent_task_steps SET status = 'running', attempt_count = ?, error = NULL, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('pending','failed','running')"
-            ).bind(ctx.attempt, startedAt, row.id, userId).run();
+            ).bind(ctx.attempt, stepStartedAt, row.id, userId).run();
             if ((updatedStep?.meta?.changes ?? 0) !== 1) throw new NonRetryableError("task_step_state_conflict");
             await assertTaskNotCancelled(this.env, taskId, userId);
             const agentLessons = await step.do<string>("load-agent-lessons-" + item.sequence, async () =>
