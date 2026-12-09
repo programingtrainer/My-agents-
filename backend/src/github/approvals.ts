@@ -86,7 +86,6 @@ export async function createDiscordApproval(
   args: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
   if (!env.DB) throw new Error("approval_storage_unavailable");
-  await ensureApprovalCapacity(env, userId);
   if (!env.USER_KEYS_ENCRYPTION_KEY) throw new Error("tool_storage_unavailable");
   const credential = await env.DB.prepare(
     "SELECT encrypted_key, iv, validation_status FROM user_integrations WHERE user_id = ? AND provider = 'discord'"
