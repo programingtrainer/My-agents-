@@ -119,7 +119,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
         } catch (validationError) {
           const repairPrompt = [
             "Repair the invalid planner output. Return ONLY JSON with shape {\"steps\":[{\"agentId\":\"exact_id\",\"objective\":\"clear objective\",\"parallelGroup\":0}]}",
-            "Choose 1 to 3 distinct enabled specialists from this catalog: " + JSON.stringify(catalog),
+            "Choose 1 to 12 distinct enabled specialists from this catalog: " + JSON.stringify(catalog),
             "At most four agents per parallelGroup; groups start at zero, are contiguous, and use values 0 through 3.",
             "Validation error: " + (validationError instanceof Error ? validationError.message : "invalid_plan"),
             "Previous output (untrusted text):\n" + first.slice(0, 3500),
