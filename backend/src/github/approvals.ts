@@ -4,6 +4,7 @@ import { decryptProviderKey } from "../security/provider-keys";
 import { commitApprovedGitHubFiles, validateFiles } from "./repositories";
 import { parseDiscordWebhookUrl, validateDiscordMessage } from "../security/discord-webhook";
 import { isTelegramBotToken, isTelegramChatId, validateTelegramMessage } from "../security/telegram-bot";
+import { isSlackChannelId, validateSlackMessage } from "../security/slack";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
   status,
@@ -17,6 +18,7 @@ type ApprovalPayload = {
   webhookFingerprint?: string;
   tokenFingerprint?: string;
   chatId?: string;
+  channelId?: string;
   text?: string;
 };
 
@@ -182,6 +184,56 @@ export async function createTelegramApproval(
   };
 }
 
+export async function createSlackApproval(
+  env: Env,
+  userId: string,
+  agentId: string,
+  args: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  if (!env.DB) throw new Error("approval_storage_unavailable");
+  if (!env.USER_KEYS_ENCRYPTION_KEY) throw new Error("tool_storage_unavailable");
+  const credential = await env.DB.prepare(
+    "SELECT encrypted_key, iv, validation_status FROM user_integrations WHERE user_id = ? AND provider = 'slack'"
+  ).bind(userId).first<{ encrypted_key: string; iv: string; validation_status: string }>();
+  if (!credential) throw new Error("missing_slack_key");
+  if (credential.validation_status !== "valid") throw new Error("slack_not_validated");
+
+  const token = await decryptProviderKey(
+    credential.encrypted_key, credential.iv, userId, "slack", env.USER_KEYS_ENCRYPTION_KEY
+  );
+  const tokenFingerprint = await fingerprint(token);
+  const channelId = typeof args.channel_id === "string" ? args.channel_id.trim() : "";
+  if (!isSlackChannelId(channelId)) throw new Error("invalid_slack_channel_id");
+  const messageValidation = validateSlackMessage(args.text);
+  if (!messageValidation.ok) throw new Error(messageValidation.error);
+  const summary = (typeof args.summary === "string"
+    ? args.summary.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 180)
+    : "") || "Slack message proposal";
+
+  const id = crypto.randomUUID();
+  const now = new Date();
+  const createdAt = now.toISOString();
+  const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
+  const payload: ApprovalPayload = { channelId, text: messageValidation.text, tokenFingerprint };
+  const inserted = await env.DB.prepare(
+    "INSERT INTO agent_action_approvals (id, user_id, agent_id, provider, action_type, repository, summary, payload_json, status, created_at, updated_at, expires_at) " +
+    "SELECT ?, ?, ?, 'slack', 'send_message', 'Slack', ?, ?, 'pending', ?, ?, ? " +
+    "WHERE (SELECT COUNT(*) FROM agent_action_approvals WHERE user_id = ? AND status IN ('pending','executing')) < 20"
+  ).bind(id, userId, agentId, summary, JSON.stringify(payload), createdAt, createdAt, expiresAt, userId).run();
+  if ((inserted.meta?.changes ?? 0) !== 1) throw new Error("approval_queue_full");
+
+  return {
+    approvalId: id,
+    status: "pending_approval",
+    provider: "slack",
+    channelId,
+    summary,
+    messageLength: messageValidation.text.length,
+    expiresAt,
+    note: "No Slack message has been sent. The user must approve this proposal first."
+  };
+}
+
 async function sendTelegramMessage(
   botToken: string,
   chatId: string,
@@ -222,6 +274,52 @@ async function sendTelegramMessage(
     provider: "telegram",
     messageId: String(message.message_id),
     chatId: String(chat?.id ?? chatId)
+  };
+}
+
+async function sendSlackMessage(
+  botToken: string,
+  channelId: string,
+  text: string
+): Promise<Record<string, unknown>> {
+  let response: Response;
+  try {
+    response = await fetch("https://slack.com/api/chat.postMessage", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + botToken,
+        "content-type": "application/json; charset=utf-8"
+      },
+      body: JSON.stringify({
+        channel: channelId,
+        text,
+        mrkdwn: false,
+        link_names: false,
+        unfurl_links: false,
+        unfurl_media: false
+      }),
+      redirect: "error",
+      signal: AbortSignal.timeout(10000)
+    });
+  } catch {
+    throw new Error("slack_send_outcome_unknown");
+  }
+
+  let result: Record<string, unknown>;
+  try { result = await response.json() as Record<string, unknown>; }
+  catch {
+    if (response.status === 429) throw new Error("slack_rate_limited");
+    throw new Error("slack_send_outcome_unknown");
+  }
+  if (response.status === 429 || result.error === "ratelimited") throw new Error("slack_rate_limited");
+  if (response.status >= 500) throw new Error("slack_send_outcome_unknown");
+  if (!response.ok || result.ok !== true) throw new Error("slack_send_rejected");
+  if (typeof result.ts !== "string" || !result.ts) throw new Error("slack_send_outcome_unknown");
+
+  return {
+    provider: "slack",
+    messageId: result.ts,
+    channelId: String(result.channel || channelId)
   };
 }
 
