@@ -81,7 +81,8 @@ export async function handleAgentGroups(request: Request, env: Env, pathname: st
   try { body = await request.json() as Record<string, unknown>; }
   catch { return json({ error: "Invalid JSON body" }, 400); }
   const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
-  if (!prompt || prompt.length > 5000) return json({ error: "Enter a message between 1 and 5000 characters" }, 400);
+  const displayPrompt = typeof body.displayPrompt === "string" ? body.displayPrompt.trim().slice(0, 2000) : prompt;
+  if (!prompt || prompt.length > 8000) return json({ error: "Enter a message between 1 and 8000 characters" }, 400);
 
   const commandAgent = groupAgents
     .slice()
@@ -101,7 +102,7 @@ export async function handleAgentGroups(request: Request, env: Env, pathname: st
   const now = new Date().toISOString();
   await env.DB.prepare(
     "INSERT INTO agent_group_messages (id, user_id, group_id, role, agent_id, content, created_at) VALUES (?, ?, ?, 'user', NULL, ?, ?)"
-  ).bind(crypto.randomUUID(), user.id, groupId, prompt, now).run();
+  ).bind(crypto.randomUUID(), user.id, groupId, displayPrompt, now).run();
 
   try {
     if (commandAgent) {
