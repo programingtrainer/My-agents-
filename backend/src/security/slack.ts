@@ -22,3 +22,56 @@ export function validateSlackMessage(value: unknown): SlackMessageValidation {
   if (broadcastMentionPattern.test(text)) return { ok: false, error: "slack_message_contains_broadcast_mention" };
   return { ok: true, text };
 }
+
+export async function sendSlackMessage(
+  botToken: string,
+  channelId: string,
+  text: string
+): Promise<Record<string, unknown>> {
+  if (!isSlackBotToken(botToken)) throw new Error("slack_bot_token_invalid");
+  if (!isSlackChannelId(channelId)) throw new Error("invalid_slack_channel_id");
+  const validation = validateSlackMessage(text);
+  if (!validation.ok) throw new Error(validation.error);
+
+  let response: Response;
+  try {
+    response = await fetch("https://slack.com/api/chat.postMessage", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + botToken,
+        "content-type": "application/json; charset=utf-8"
+      },
+      body: JSON.stringify({
+        channel: channelId,
+        text: validation.text,
+        mrkdwn: false,
+        link_names: false,
+        parse: "none",
+        unfurl_links: false,
+        unfurl_media: false
+      }),
+      redirect: "error",
+      signal: AbortSignal.timeout(10000)
+    });
+  } catch {
+    throw new Error("slack_send_outcome_unknown");
+  }
+
+  let result: Record<string, unknown>;
+  try { result = await response.json() as Record<string, unknown>; }
+  catch {
+    if (response.status === 429) throw new Error("slack_rate_limited");
+    throw new Error("slack_send_outcome_unknown");
+  }
+  if (response.status === 429 || result.error === "ratelimited") throw new Error("slack_rate_limited");
+  if (response.status >= 500 || result.error === "service_unavailable") throw new Error("slack_send_outcome_unknown");
+  if (!response.ok || result.ok !== true) {
+    const code = typeof result.error === "string" ? result.error : "rejected";
+    if (code === "missing_scope") throw new Error("slack_missing_scope");
+    throw new Error("slack_send_rejected_" + code);
+  }
+  if (typeof result.ts !== "string" || typeof result.channel !== "string") {
+    throw new Error("slack_send_outcome_unknown");
+  }
+  return { provider: "slack", messageId: result.ts, channelId: result.channel };
+}
