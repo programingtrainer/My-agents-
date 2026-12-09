@@ -581,7 +581,6 @@ fun MyAgentsApp(){
      Text(s("المرفقات المختارة","SELECTED ATTACHMENTS"),color=cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
      attachments.forEach{file->Row(Modifier.fillMaxWidth().background(panel2,RoundedCornerShape(10.dp)).padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){Text(file.name,Modifier.weight(1f),color=Color.White,style=MaterialTheme.typography.bodySmall,maxLines=1);TextButton({attachments=attachments.filterNot{it.uri==file.uri};attachmentNotice=null},contentPadding=PaddingValues(4.dp)){Text("×",color=muted)}}}
     }
-    if(attachments.isNotEmpty())attachments.forEach{file->Row(Modifier.fillMaxWidth().background(panel2,RoundedCornerShape(10.dp)).padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){Text(file.name,Modifier.weight(1f),color=Color.White,style=MaterialTheme.typography.bodySmall,maxLines=1);TextButton({attachments=attachments.filterNot{it.uri==file.uri};attachmentNotice=null},contentPadding=PaddingValues(4.dp)){Text("×",color=muted)}}}
     if(attachmentNotice!=null)Text(attachmentNotice!!,color=Color(0xFFFFC46B),style=MaterialTheme.typography.bodySmall)
     OutlinedTextField(draft,{draft=it},Modifier.fillMaxWidth(),placeholder={Text(s("اكتب رسالة للفريق...","Message the team..."))},minLines=2,maxLines=5,shape=RoundedCornerShape(12.dp))
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
