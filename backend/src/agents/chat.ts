@@ -34,8 +34,11 @@ export async function handleAgentChat(request: Request, env: Env, pathname: stri
   }
 
   const promptText = body.prompt.trim();
+  const displayPrompt = typeof body.displayPrompt === "string" && body.displayPrompt.trim()
+    ? body.displayPrompt.trim().slice(0, 2000)
+    : promptText.slice(0, 2000);
   const userMessage: MessageRow = {
-    id: crypto.randomUUID(), role: "user", content: promptText,
+    id: crypto.randomUUID(), role: "user", content: displayPrompt,
     provider: null, model: null, created_at: new Date().toISOString()
   };
   await env.DB.prepare(
