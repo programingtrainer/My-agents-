@@ -49,7 +49,7 @@ async function chooseRecoveryPoint(env: Env, task: StaleTask): Promise<RecoveryP
       ? plan.steps[index].agentId as string
       : row?.agent_id || "";
     const agent = getAgent(agentId);
-    const approvalTools = ["github_propose_changes", "discord_propose_message", "telegram_propose_message"];
+    const approvalTools = ["github_propose_changes", "discord_propose_message", "telegram_propose_message", "slack_propose_message"];
     if (agent?.allowedTools.some((tool) => approvalTools.includes(tool))) {
       return { blocked: "approval_capable_agent_requires_manual_retry" };
     }
@@ -255,12 +255,13 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
       "UPDATE agent_action_approvals SET status = 'expired', updated_at = ? WHERE status = 'pending' AND expires_at <= ?"
     ).bind(nowIso, nowIso),
     env.DB.prepare(
-      "UPDATE agent_action_approvals SET status = CASE WHEN provider IN ('discord','telegram') THEN 'unknown' ELSE 'failed' END, " +
-      "result_json = CASE WHEN provider = 'discord' THEN ? WHEN provider = 'telegram' THEN ? ELSE ? END, updated_at = ? " +
+      "UPDATE agent_action_approvals SET status = CASE WHEN provider IN ('discord','telegram','slack') THEN 'unknown' ELSE 'failed' END, " +
+      "result_json = CASE WHEN provider = 'discord' THEN ? WHEN provider = 'telegram' THEN ? WHEN provider = 'slack' THEN ? ELSE ? END, updated_at = ? " +
       "WHERE status = 'executing' AND updated_at < ?"
     ).bind(
       JSON.stringify({ error: "discord_send_outcome_unknown" }),
       JSON.stringify({ error: "telegram_send_outcome_unknown" }),
+      JSON.stringify({ error: "slack_send_outcome_unknown" }),
       JSON.stringify({ error: "execution_lease_expired" }),
       nowIso,
       approvalLeaseCutoff

@@ -243,6 +243,7 @@ fun MyAgentsApp(){
     note=when(output?.optString("provider")){
      "discord"->s("تم إرسال الرسالة إلى Discord.","Message sent to Discord.")
      "telegram"->s("تم إرسال الرسالة إلى Telegram.","Message sent to Telegram.")
+     "slack"->s("تم إرسال الرسالة إلى Slack.","Message sent to Slack.")
      else->s("تم إنشاء فرع مستقل في GitHub: ","Created a separate GitHub branch: ")+(output?.optString("branch")?:"")
     }
    }else note=s("تم رفض الطلب. لم يتم تنفيذ أي إجراء خارجي.","Proposal rejected. No external action was performed.")
@@ -255,7 +256,7 @@ fun MyAgentsApp(){
  }}
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
   PageHeader(s("موافقات إجراءات الوكلاء","AGENT ACTION APPROVALS"),back)
-  Text(s("لا ينفذ الوكلاء أي إجراء خارجي دون موافقتك. تعديلات GitHub تُرفع على فرع مستقل ولا تُدمج إلى main. رسائل Discord وTelegram لا تُرسل إلا بعد مراجعة النص والوجهة والموافقة.","Agents cannot perform external actions without your approval. GitHub changes go to a separate branch and are never merged into main. Discord and Telegram messages are sent only after you review the exact text and destination and approve."),color=muted,style=MaterialTheme.typography.bodySmall)
+  Text(s("لا ينفذ الوكلاء أي إجراء خارجي دون موافقتك. تعديلات GitHub تُرفع على فرع مستقل ولا تُدمج إلى main. رسائل Discord وTelegram وSlack لا تُرسل إلا بعد مراجعة النص والوجهة والموافقة.","Agents cannot perform external actions without your approval. GitHub changes go to a separate branch and are never merged into main. Discord, Telegram, and Slack messages are sent only after you review the exact text and destination and approve."),color=muted,style=MaterialTheme.typography.bodySmall)
   if(note!=null)Surface(color=Color(0xFF172B3D),shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()){
    Text(note!!,Modifier.padding(11.dp),color=cyan,style=MaterialTheme.typography.bodySmall)
   }
@@ -277,7 +278,7 @@ fun MyAgentsApp(){
       if(approval.commitMessage.isNotBlank())Text(s("رسالة الـCommit: ","Commit message: ")+approval.commitMessage,color=muted,style=MaterialTheme.typography.bodySmall)
       if(approval.messageContent.isNotBlank())Surface(color=Color(0xFF0B1422),shape=RoundedCornerShape(10.dp),modifier=Modifier.fillMaxWidth()){
        Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-        Text(if(approval.provider=="discord")s("معاينة رسالة Discord","DISCORD MESSAGE PREVIEW") else s("معاينة رسالة Telegram","TELEGRAM MESSAGE PREVIEW"),color=cyan,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
+        Text(when(approval.provider){"discord"->s("معاينة رسالة Discord","DISCORD MESSAGE PREVIEW");"slack"->s("معاينة رسالة Slack","SLACK MESSAGE PREVIEW");else->s("معاينة رسالة Telegram","TELEGRAM MESSAGE PREVIEW")},color=cyan,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
         if(approval.messageTarget.isNotBlank())Text(s("الوجهة: ","Destination: ")+approval.messageTarget,color=muted,style=MaterialTheme.typography.labelSmall)
         Text(approval.messageContent,color=Color(0xFFD5E1EF),style=MaterialTheme.typography.bodyMedium)
        }
@@ -294,7 +295,7 @@ fun MyAgentsApp(){
       }
       if(approval.status=="executed"){
        if(approval.provider!="github"){
-        Text(if(approval.provider=="discord")s("تم إرسال الرسالة إلى Discord.","Message sent to Discord.") else s("تم إرسال الرسالة إلى Telegram.","Message sent to Telegram."),color=green,style=MaterialTheme.typography.bodySmall)
+        Text(when(approval.provider){"discord"->s("تم إرسال الرسالة إلى Discord.","Message sent to Discord.");"slack"->s("تم إرسال الرسالة إلى Slack.","Message sent to Slack.");else->s("تم إرسال الرسالة إلى Telegram.","Message sent to Telegram.")},color=green,style=MaterialTheme.typography.bodySmall)
         approval.messageId?.let{Text("Message ID: "+it,color=muted,style=MaterialTheme.typography.labelSmall)}
        }else{
         approval.branchUrl?.let{Text(it,color=green,style=MaterialTheme.typography.bodySmall)}
@@ -1005,7 +1006,7 @@ fun MyAgentsApp(){
   val credentials=response.optJSONObject("credentials")?:response.optJSONObject("providers")?:JSONObject()
   val capabilities=response.optJSONObject("capabilities")?:JSONObject()
   val validations=response.optJSONObject("validations")?:JSONObject()
-  val implemented=setOf("openai","gemini","groq","github","tavily","discord","telegram")
+  val implemented=setOf("openai","gemini","groq","github","tavily","discord","telegram","slack")
   status=services.associate{(id,_)->
    val capability=capabilities.optJSONObject(id)
    val validation=validations.optJSONObject(id)
@@ -1033,6 +1034,8 @@ fun MyAgentsApp(){
   note=if(result.optString("validation")=="valid"){
    if(id=="telegram")
     s("تم التحقق من هوية البوت. الإرسال يعتمد أيضًا على صلاحية البوت في المحادثة المستهدفة.","Bot identity verified. Sending also depends on the bot's access to the target chat.")
+   else if(id=="slack")
+    s("تم التحقق من هوية البوت. الإرسال يحتاج صلاحية chat:write ووصولًا إلى القناة المحددة.","Bot identity verified. Sending requires chat:write and access to the selected channel.")
    else s("تم قبول بيانات الاتصال من مزوّد الخدمة.","The provider accepted the connection credential.")
   }else s("نتيجة التحقق: "+result.optString("validation"),"Validation result: "+result.optString("validation"))
  }catch(e:Exception){try{refresh()}catch(_:Exception){};note=e.message?:s("تعذر التحقق من المفتاح","Could not validate credential")};busy=null}}
@@ -1067,7 +1070,7 @@ fun MyAgentsApp(){
   }
   LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=8.dp)){
    items(services.filter{it.first.contains(query,true)||it.second.contains(query,true)}){(id,name)->
-    IntegrationCard(id,name,status[id]?:IntegrationStatus(false,id in setOf("openai","gemini","groq","github","tavily","discord","telegram")),busy==id,{save(id,it)},{delete(id)},{validate(id)})
+    IntegrationCard(id,name,status[id]?:IntegrationStatus(false,id in setOf("openai","gemini","groq","github","tavily","discord","telegram","slack")),busy==id,{save(id,it)},{delete(id)},{validate(id)})
    }
   }
  }
@@ -1096,9 +1099,9 @@ fun MyAgentsApp(){
    }
    AnimatedVisibility(expanded){
     Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
-     OutlinedTextField(secret,{secret=it},Modifier.fillMaxWidth(),label={Text(if(id=="discord")s("رابط Discord Webhook","Discord webhook URL") else if(id=="telegram")s("Telegram Bot Token","Telegram bot token") else if(state.credentialSaved)s("مفتاح جديد للاستبدال","New key to replace") else s("مفتاح API أو رمز وصول","API key / Access token"))},visualTransformation=PasswordVisualTransformation(),singleLine=true)
+     OutlinedTextField(secret,{secret=it},Modifier.fillMaxWidth(),label={Text(if(id=="discord")s("رابط Discord Webhook","Discord webhook URL") else if(id=="telegram")s("Telegram Bot Token","Telegram bot token") else if(id=="slack")s("Slack Bot Token (xoxb-)","Slack Bot Token (xoxb-)") else if(state.credentialSaved)s("مفتاح جديد للاستبدال","New key to replace") else s("مفتاح API أو رمز وصول","API key / Access token"))},visualTransformation=PasswordVisualTransformation(),singleLine=true)
      Button({save(secret);secret=""},Modifier.fillMaxWidth(),enabled=!busy&&secret.trim().length>=8){Text(if(state.credentialSaved)s("تحديث المفتاح","UPDATE KEY") else s("حفظ المفتاح","SAVE KEY"))}
-     if(state.credentialSaved&&state.available&&id in setOf("openai","gemini","groq","github","discord","telegram")) {
+     if(state.credentialSaved&&state.available&&id in setOf("openai","gemini","groq","github","discord","telegram","slack")) {
       OutlinedButton(validate,Modifier.fillMaxWidth(),enabled=!busy){Text(s("التحقق من صلاحية المفتاح","VALIDATE CREDENTIAL"))}
      }
      if(state.credentialSaved)TextButton(delete,Modifier.fillMaxWidth(),enabled=!busy){Text(s("إزالة المفتاح المحفوظ","REMOVE SAVED KEY"))}
