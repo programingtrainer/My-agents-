@@ -157,7 +157,7 @@ export async function createTelegramApproval(
   const secretPattern = /-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|[0-9]{6,}:[A-Za-z0-9_-]{30,}/i;
   if (secretPattern.test(message)) throw new Error("telegram_message_contains_secret");
   const summary = (typeof args.summary === "string"
-    ? args.summary.replace(/[\\u0000-\\u001f\\u007f]/g, " ").trim().slice(0, 180)
+    ? args.summary.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 180)
     : "") || "Telegram message proposal";
 
   const id = crypto.randomUUID();
