@@ -1,12 +1,184 @@
 import type { Env } from "../index";
 import { requireUser } from "../auth/routes";
+import { getAgent } from "./registry";
+import { isTransientWorkflowFailure, recoveryErrorCode } from "./task-recovery-policy";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
   status,
   headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
 
-type StaleTask = { id: string; user_id: string; status: string; updated_at: string; result: string | null };
+type StaleTask = {
+  id: string; user_id: string; status: string; updated_at: string; result: string | null;
+  plan_json: string | null; recovery_attempt_count: number; recovery_state: string;
+};
+
+type RecoveryPoint = { stepName: string; taskStatus: "planning" | "running" } | { blocked: string };
+
+const MAX_AUTOMATIC_RECOVERIES = 2;
+const RECOVERY_COOLDOWN_MS = 10 * 60 * 1000;
+const RECOVERY_LEASE_MS = 5 * 60 * 1000;
+
+async function chooseRecoveryPoint(env: Env, task: StaleTask): Promise<RecoveryPoint> {
+  if (!task.plan_json) return { stepName: "load-task", taskStatus: "planning" };
+
+  let plan: { steps?: Array<{ agentId?: string }> };
+  try {
+    plan = JSON.parse(task.plan_json) as { steps?: Array<{ agentId?: string }> };
+  } catch {
+    return { blocked: "stored_plan_invalid" };
+  }
+  if (!Array.isArray(plan.steps) || plan.steps.length < 1 || plan.steps.length > 3) {
+    return { blocked: "stored_plan_invalid" };
+  }
+
+  const rows = await env.DB!.prepare(
+    "SELECT sequence_no, agent_id, status, result FROM agent_task_steps WHERE task_id = ? AND user_id = ? ORDER BY sequence_no"
+  ).bind(task.id, task.user_id).all<{
+    sequence_no: number; agent_id: string; status: string; result: string | null;
+  }>();
+  const bySequence = new Map((rows.results || []).map((row) => [row.sequence_no, row]));
+  if (bySequence.size === 0) return { stepName: "plan-task", taskStatus: "planning" };
+
+  for (let index = 0; index < plan.steps.length; index++) {
+    const sequence = index + 1;
+    const row = bySequence.get(sequence);
+    if (row?.status === "completed" && typeof row.result === "string") continue;
+
+    const agentId = typeof plan.steps[index]?.agentId === "string"
+      ? plan.steps[index].agentId as string
+      : row?.agent_id || "";
+    const agent = getAgent(agentId);
+    const approvalTools = ["github_propose_changes", "discord_propose_message", "telegram_propose_message"];
+    if (agent?.allowedTools.some((tool) => approvalTools.includes(tool))) {
+      return { blocked: "approval_capable_agent_requires_manual_retry" };
+    }
+    return { stepName: "specialist-" + sequence, taskStatus: "running" };
+  }
+
+  // Restart from the last specialist step: it is guaranteed to exist in the
+  // Workflow history, and its D1 completion guard avoids repeating model calls.
+  return { stepName: "specialist-" + plan.steps.length, taskStatus: "running" };
+}
+
+async function recordRecoveryEvent(
+  env: Env,
+  task: StaleTask,
+  eventType: string,
+  details: Record<string, unknown>,
+  at: string
+): Promise<void> {
+  await env.DB?.prepare(
+    "INSERT OR IGNORE INTO agent_operations_events (id, user_id, task_id, event_type, details_json, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+  ).bind(
+    eventType + "-" + task.id + "-" + at,
+    task.user_id,
+    task.id,
+    eventType,
+    JSON.stringify(details),
+    at
+  ).run();
+}
+
+async function recoverErroredTask(
+  env: Env,
+  task: StaleTask,
+  instance: WorkflowInstance,
+  workflowError: { name?: string; message?: string } | undefined,
+  nowIso: string,
+  recoveryLeaseCutoff: string
+): Promise<boolean> {
+  if (!env.TASK_WORKFLOW) return false;
+
+  if (!isTransientWorkflowFailure(workflowError)) {
+    const code = recoveryErrorCode(workflowError);
+    await env.DB!.prepare(
+      "UPDATE agent_tasks SET status = 'failed', recovery_state = 'blocked', recovery_last_error = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running','failed')"
+    ).bind(code, nowIso, task.id, task.user_id).run();
+    await recordRecoveryEvent(env, task, "task_recovery_blocked", { reason: code }, nowIso);
+    return false;
+  }
+
+  if (task.recovery_attempt_count >= MAX_AUTOMATIC_RECOVERIES) {
+    await env.DB!.prepare(
+      "UPDATE agent_tasks SET status = 'failed', recovery_state = 'exhausted', recovery_last_error = 'automatic_recovery_limit_reached', updated_at = ? WHERE id = ? AND user_id = ?"
+    ).bind(nowIso, task.id, task.user_id).run();
+    await recordRecoveryEvent(env, task, "task_recovery_exhausted", {
+      attempts: task.recovery_attempt_count
+    }, nowIso);
+    return false;
+  }
+
+  const point = await chooseRecoveryPoint(env, task);
+  if ("blocked" in point) {
+    await env.DB!.prepare(
+      "UPDATE agent_tasks SET status = 'failed', recovery_state = 'blocked', recovery_last_error = ?, updated_at = ? WHERE id = ? AND user_id = ?"
+    ).bind(point.blocked, nowIso, task.id, task.user_id).run();
+    await recordRecoveryEvent(env, task, "task_recovery_blocked", { reason: point.blocked }, nowIso);
+    return false;
+  }
+
+  const claimed = await env.DB!.prepare(
+    "UPDATE agent_tasks SET status = ?, recovery_state = 'recovering', recovery_attempt_count = recovery_attempt_count + 1, recovery_last_at = ?, recovery_last_error = NULL, updated_at = ? " +
+    "WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running','failed') " +
+    "AND recovery_attempt_count < ? AND (recovery_state IN ('idle','restarted') OR (recovery_state = 'recovering' AND recovery_last_at < ?)) AND updated_at = ?"
+  ).bind(
+    point.taskStatus,
+    nowIso,
+    nowIso,
+    task.id,
+    task.user_id,
+    MAX_AUTOMATIC_RECOVERIES,
+    recoveryLeaseCutoff,
+    task.updated_at
+  ).run();
+  if ((claimed.meta?.changes ?? 0) !== 1) return false;
+
+  const attempt = task.recovery_attempt_count + 1;
+  await recordRecoveryEvent(env, task, "task_recovery_started", {
+    attempt,
+    maxAttempts: MAX_AUTOMATIC_RECOVERIES,
+    restartFrom: point.stepName
+  }, nowIso);
+
+  try {
+    if (point.stepName === "load-task") {
+      // Before a persisted plan exists, no specialist has run. Restarting from
+      // the beginning is safe and reconstructs all deterministic setup steps.
+      await instance.restart();
+    } else {
+      await instance.restart({ from: { name: point.stepName } });
+    }
+    await env.DB!.prepare(
+      "UPDATE agent_tasks SET recovery_state = 'restarted', recovery_last_error = NULL WHERE id = ? AND user_id = ? AND recovery_state = 'recovering'"
+    ).bind(task.id, task.user_id).run();
+    await recordRecoveryEvent(env, task, "task_recovery_restarted", {
+      attempt,
+      restartFrom: point.stepName
+    }, new Date().toISOString());
+    return true;
+  } catch (error) {
+    const code = recoveryErrorCode({
+      name: error instanceof Error ? error.name : "Error",
+      message: error instanceof Error ? error.message : "workflow_restart_failed"
+    });
+    const nextState = attempt >= MAX_AUTOMATIC_RECOVERIES ? "exhausted" : "idle";
+    await env.DB!.prepare(
+      "UPDATE agent_tasks SET status = 'failed', recovery_state = ?, recovery_last_error = ?, updated_at = ? WHERE id = ? AND user_id = ? AND recovery_state = 'recovering'"
+    ).bind(nextState, code, new Date().toISOString(), task.id, task.user_id).run();
+    await recordRecoveryEvent(env, task, "task_recovery_failed", {
+      attempt,
+      reason: code,
+      nextState
+    }, new Date().toISOString());
+    console.warn("Could not restart failed task Workflow", {
+      taskId: task.id,
+      attempt,
+      reason: code
+    });
+    return false;
+  }
+}
 
 function pdfEscape(value: string): string {
   return value.replace(/[^\x20-\x7E]/g, "?").replace(/[\\()]/g, "\\$&");
@@ -29,8 +201,8 @@ function buildHourlyPdfBase64(report: {
     "Active at generation: " + report.activeAtGeneration,
     "Stalled for over 45 minutes: " + report.stalledAtGeneration,
     "",
-    "This is an automated operational snapshot. A stalled task is flagged for review;",
-    "the monitor does not terminate a running workflow."
+    "This is an automated operational snapshot. Stalled tasks are inspected;",
+    "eligible transient failures may be restarted from a persisted safe checkpoint."
   ];
   const commands = ["BT", "/F1 16 Tf", "50 790 Td", "(" + pdfEscape(lines[0]) + ") Tj", "/F1 10 Tf"];
   for (const line of lines.slice(1)) {
@@ -98,11 +270,15 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
     ).bind(approvalRetentionCutoff)
   ]);
 
-  // Detect long-running tasks without changing their state or interrupting a live Workflow.
+  // Reconcile long-running tasks and safely restart only errored Workflow instances.
+  const recoveryCutoff = new Date(scheduledAt - RECOVERY_COOLDOWN_MS).toISOString();
+  const recoveryLeaseCutoff = new Date(scheduledAt - RECOVERY_LEASE_MS).toISOString();
   const stale = await env.DB.prepare(
-    "SELECT id, user_id, status, updated_at, result FROM agent_tasks " +
-    "WHERE status IN ('queued','planning','running') AND updated_at < ? ORDER BY updated_at LIMIT 100"
-  ).bind(staleCutoff).all<StaleTask>();
+    "SELECT id, user_id, status, updated_at, result, plan_json, recovery_attempt_count, recovery_state FROM agent_tasks " +
+    "WHERE ((status IN ('queued','planning','running') AND updated_at < ?) " +
+    "OR (status = 'failed' AND updated_at < ? AND recovery_attempt_count < ? AND recovery_state IN ('idle','restarted','recovering'))) " +
+    "ORDER BY updated_at LIMIT 100"
+  ).bind(staleCutoff, recoveryCutoff, MAX_AUTOMATIC_RECOVERIES).all<StaleTask>();
 
   for (const task of stale.results || []) {
     const ageMinutes = Math.max(0, Math.floor((scheduledAt - new Date(task.updated_at).getTime()) / 60000));
@@ -112,27 +288,49 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
     ).bind(eventId, task.user_id, task.id, JSON.stringify({
       status: task.status,
       ageMinutes,
-      note: "Task has not reported progress for more than 45 minutes. Durable Workflow status is being checked before changing task state."
+      note: "Task has not reported progress. Durable Workflow status is checked before recovery or reconciliation."
     }), nowIso).run();
 
-    // Reconcile only terminal Workflow states. Never restart a running, queued,
-    // paused, waiting, or unknown instance from the monitor: doing so could
-    // duplicate provider/model calls or consume another concurrency slot.
     if (!env.TASK_WORKFLOW) continue;
     try {
       const instance = await env.TASK_WORKFLOW.get(task.id);
       const workflowState = await instance.status();
       const workflowStatus = workflowState.status;
-      if (!["errored", "terminated", "complete"].includes(workflowStatus)) continue;
+
+      if (workflowStatus === "errored") {
+        await recoverErroredTask(
+          env,
+          task,
+          instance,
+          workflowState.error,
+          nowIso,
+          recoveryLeaseCutoff
+        );
+        continue;
+      }
+
+      if (["queued", "running", "paused", "waiting", "waitingForPause", "rollingBack"].includes(workflowStatus)) {
+        // If a previous monitor invocation claimed recovery but died after the
+        // restart was accepted, restore the app row to the actual live state.
+        if (task.status === "failed" || task.recovery_state === "recovering") {
+          await env.DB.prepare(
+            "UPDATE agent_tasks SET status = 'running', recovery_state = 'restarted', recovery_last_error = NULL, updated_at = ? " +
+            "WHERE id = ? AND user_id = ? AND status IN ('failed','planning','running','queued')"
+          ).bind(nowIso, task.id, task.user_id).run();
+        }
+        continue;
+      }
+
+      if (!["terminated", "complete"].includes(workflowStatus)) continue;
 
       const nextStatus = workflowStatus === "complete" && task.result ? "completed" : "failed";
       const reason = workflowStatus === "complete"
         ? (task.result ? "workflow_completed_reconciled" : "workflow_completed_without_result")
-        : "workflow_" + workflowStatus;
+        : "workflow_terminated";
       const updated = await env.DB.prepare(
-        "UPDATE agent_tasks SET status = ?, updated_at = ? " +
-        "WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running')"
-      ).bind(nextStatus, nowIso, task.id, task.user_id).run();
+        "UPDATE agent_tasks SET status = ?, recovery_state = CASE WHEN ? = 'completed' THEN 'reconciled' ELSE 'blocked' END, recovery_last_error = ?, updated_at = ? " +
+        "WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running','failed')"
+      ).bind(nextStatus, nextStatus, nextStatus === "failed" ? reason : null, nowIso, task.id, task.user_id).run();
       if ((updated.meta?.changes ?? 0) !== 1) continue;
 
       if (nextStatus === "failed") {
@@ -143,24 +341,15 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
       }
       await env.DB.prepare("DELETE FROM agent_task_context WHERE task_id = ? AND user_id = ?")
         .bind(task.id, task.user_id).run();
-      await env.DB.prepare(
-        "INSERT OR IGNORE INTO agent_operations_events (id, user_id, task_id, event_type, details_json, created_at) VALUES (?, ?, ?, 'task_reconciled', ?, ?)"
-      ).bind(
-        "reconciled-" + task.id + "-" + task.updated_at + "-" + workflowStatus,
-        task.user_id,
-        task.id,
-        JSON.stringify({
-          previousStatus: task.status,
-          workflowStatus,
-          taskStatus: nextStatus,
-          reason
-        }),
-        nowIso
-      ).run();
+      await recordRecoveryEvent(env, task, "task_reconciled", {
+        previousStatus: task.status,
+        workflowStatus,
+        taskStatus: nextStatus,
+        reason
+      }, nowIso);
     } catch (error) {
-      // A missing/temporarily unavailable Workflow is not proof that the task
-      // failed. Keep the task untouched and retain the stalled event.
-      console.warn("Could not reconcile stale task Workflow", {
+      // A missing/temporarily unavailable Workflow is not proof that the task failed.
+      console.warn("Could not inspect stale task Workflow", {
         taskId: task.id,
         reason: error instanceof Error ? error.message.slice(0, 120) : "workflow_status_unavailable"
       });

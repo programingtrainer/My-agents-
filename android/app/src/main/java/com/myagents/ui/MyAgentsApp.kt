@@ -904,6 +904,20 @@ fun MyAgentsApp(){
    val detailTask=taskDetail?.optJSONObject("task")
    val detailStatus=detailTask?.optString("status")
    val detailPrompt=detailTask?.optString("prompt").orEmpty()
+   val recoveryAttempts=detailTask?.optInt("recovery_attempt_count",0)?:0
+   val recoveryState=detailTask?.optString("recovery_state").orEmpty()
+   val recoveryError=detailTask?.optString("recovery_last_error").orEmpty()
+   if(recoveryAttempts>0||recoveryState=="blocked"||recoveryState=="exhausted"){
+    val recoveryMessage=when(recoveryState){
+     "restarted"->s("تمت محاولة استعادة المهمة تلقائياً ($recoveryAttempts).","Automatic recovery attempt $recoveryAttempts was started.")
+     "recovering"->s("جارٍ استعادة المهمة تلقائياً...","Automatic task recovery is in progress...")
+     "blocked"->s("لم تتم إعادة المهمة تلقائياً حفاظاً على أمان التنفيذ. يمكنك مراجعة الخطأ أو بدء محاولة يدوية.","Automatic recovery was blocked to avoid unsafe duplicate work. Review the error or start a manual retry.")
+     "exhausted"->s("وصلت المهمة للحد الأقصى لمحاولات الاستعادة التلقائية.","The task reached its automatic recovery limit.")
+     else->s("عدد محاولات الاستعادة التلقائية: $recoveryAttempts","Automatic recovery attempts: $recoveryAttempts")
+    }
+    Text(recoveryMessage,color=if(recoveryState=="blocked"||recoveryState=="exhausted")Color(0xFFFFB36B) else cyan,style=MaterialTheme.typography.bodySmall)
+    if(recoveryError.isNotBlank()&&recoveryError!="null")Text(s("رمز الحالة: $recoveryError","Recovery code: $recoveryError"),color=muted,style=MaterialTheme.typography.bodySmall)
+   }
    val requiresReattachment=detailPrompt.contains("[Attached text files:")
    if(detailStatus=="failed"){
     if(requiresReattachment){

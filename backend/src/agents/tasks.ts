@@ -11,6 +11,7 @@ type PlanStep = { agentId: string; objective: string; parallelGroup: number };
 type TaskRow = {
   id: string; title: string; prompt: string; status: string; plan_json: string | null;
   result: string | null; review_json: string | null; created_at: string; updated_at: string;
+  recovery_attempt_count: number; recovery_state: string; recovery_last_at: string | null; recovery_last_error: string | null;
 };
 type TaskStepProgressRow = {
   sequence_no: number; parallelGroup: number; agent_id: string; objective: string;
@@ -236,7 +237,7 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
   const taskMatch = /^\/v1\/tasks\/([a-f0-9-]+)$/.exec(pathname);
   if (taskMatch && request.method === "GET") {
     const task = await env.DB.prepare(
-      "SELECT id, title, prompt, status, retry_of_task_id, plan_json, result, review_json, created_at, updated_at FROM agent_tasks WHERE id = ? AND user_id = ?"
+      "SELECT id, title, prompt, status, retry_of_task_id, plan_json, result, review_json, created_at, updated_at, recovery_attempt_count, recovery_state, recovery_last_at, recovery_last_error FROM agent_tasks WHERE id = ? AND user_id = ?"
     ).bind(taskMatch[1], user.id).first<TaskRow>();
     if (!task) return json({ error: "Task not found" }, 404);
     const steps = await env.DB.prepare(
@@ -256,7 +257,7 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
 
   if (pathname === "/v1/tasks" && request.method === "GET") {
     const rows = await env.DB.prepare(
-      "SELECT t.id, t.title, t.status, t.retry_of_task_id, t.created_at, t.updated_at, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id) AS total_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'completed') AS completed_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'running') AS running_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'failed') AS failed_steps FROM agent_tasks t WHERE t.user_id = ? ORDER BY t.created_at DESC LIMIT 50"
+      "SELECT t.id, t.title, t.status, t.retry_of_task_id, t.created_at, t.updated_at, t.recovery_attempt_count, t.recovery_state, t.recovery_last_at, t.recovery_last_error, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id) AS total_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'completed') AS completed_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'running') AS running_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'failed') AS failed_steps FROM agent_tasks t WHERE t.user_id = ? ORDER BY t.created_at DESC LIMIT 50"
     ).bind(user.id).all();
     const active = await env.DB.prepare(
       "SELECT COUNT(*) AS active_count FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running')"
