@@ -1,6 +1,6 @@
 import type { Env } from "../index";
 import { requireUser } from "../auth/routes";
-import { encryptProviderKey, type ProviderId } from "../security/provider-keys";
+import { decryptProviderKey, encryptProviderKey, type ProviderId } from "../security/provider-keys";
 
 const providers = new Set<ProviderId>([
   "openai", "gemini", "groq", "github", "cloudflare", "huggingface",
@@ -24,11 +24,95 @@ export async function handleUserProviderKeys(
   env: Env,
   pathname: string
 ): Promise<Response | null> {
-  if (!pathname.startsWith("/v1/providers/keys")) return null;
+  if (!pathname.startsWith("/v1/providers/keys") && !pathname.startsWith("/v1/providers/validate/")) return null;
   if (!env.DB) return json({ error: "Database is not configured" }, 503);
 
   const user = await requireUser(request, env);
   if (!user) return json({ error: "Authentication required" }, 401);
+
+  const validateMatch = /^\\/v1\\/providers\\/validate\\/([a-z0-9_-]+)$/.exec(pathname);
+  if (request.method === "POST" && validateMatch) {
+    const provider = validateMatch[1] as ProviderId;
+    const supported = new Set<ProviderId>(["openai", "gemini", "groq", "github"]);
+    if (!supported.has(provider)) {
+      return json({ error: "Credential validation is not available for this integration" }, 422);
+    }
+    if (!env.USER_KEYS_ENCRYPTION_KEY) return json({ error: "Secure integration storage is not configured" }, 503);
+    const credential = await env.DB.prepare(
+      "SELECT encrypted_key, iv FROM user_integrations WHERE user_id = ? AND provider = ?"
+    ).bind(user.id, provider).first<{ encrypted_key: string; iv: string }>();
+    if (!credential) return json({ error: "No saved credential exists for this integration" }, 404);
+
+    try {
+      const key = await decryptProviderKey(
+        credential.encrypted_key, credential.iv, user.id, provider, env.USER_KEYS_ENCRYPTION_KEY
+      );
+      let endpoint: string;
+      let headers: Record<string, string>;
+      if (provider === "openai") {
+        endpoint = "https://api.openai.com/v1/models";
+        headers = { authorization: "Bearer " + key };
+      } else if (provider === "groq") {
+        endpoint = "https://api.groq.com/openai/v1/models";
+        headers = { authorization: "Bearer " + key };
+      } else if (provider === "github") {
+        endpoint = "https://api.github.com/user";
+        headers = {
+          authorization: "Bearer " + key,
+          accept: "application/vnd.github+json",
+          "x-github-api-version": "2022-11-28",
+          "user-agent": "MY-AGENTS-Credential-Validator"
+        };
+      } else {
+        endpoint = "https://generativelanguage.googleapis.com/v1beta/models?key=" + encodeURIComponent(key);
+        headers = {};
+      }
+
+      const response = await fetch(endpoint, {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(8000)
+      });
+      if (response.ok) {
+        return json({
+          ok: true,
+          provider,
+          validation: "valid",
+          message: "Credential accepted by provider. This does not verify every optional permission or feature."
+        });
+      }
+      if (response.status === 401 || response.status === 403) {
+        return json({
+          ok: false,
+          provider,
+          validation: "rejected",
+          message: "Provider rejected this credential or its required access."
+        }, 422);
+      }
+      if (response.status === 429) {
+        return json({
+          ok: false,
+          provider,
+          validation: "rate_limited",
+          message: "Provider rate-limited the validation request. Credential validity could not be confirmed."
+        }, 429);
+      }
+      return json({
+        ok: false,
+        provider,
+        validation: "unavailable",
+        message: "Provider returned an unexpected response. Credential validity could not be confirmed."
+      }, 502);
+    } catch (error) {
+      const code = error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network_error";
+      return json({
+        ok: false,
+        provider,
+        validation: code,
+        message: "Could not reach the provider to validate this credential."
+      }, 502);
+    }
+  }
 
   if (request.method === "POST" && pathname === "/v1/providers/keys") {
     if (!env.USER_KEYS_ENCRYPTION_KEY) {
