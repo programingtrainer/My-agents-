@@ -155,7 +155,7 @@ export async function commitApprovedGitHubFiles(
 
   const commitSha = await commitFiles(
     token, owner, repo, branch, files,
-    commitMessage.slice(0, 180) + "\\n\\n" + marker
+    commitMessage.slice(0, 180) + "\n\n" + marker
   );
   if (!commitSha) throw new Error("github_approval_commit_missing");
   return {
