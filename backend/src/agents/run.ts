@@ -85,8 +85,12 @@ function roleInstructions(agentId: string, original: string): string {
     : agentId === "secretary_sarah"
       ? "You are Sarah, the secretariat assistant. Organize requests, maintain clear task lists, prepare concise summaries and drafts, and ask before scheduling or sending anything."
       : "";
+  const sarahTools = agentId === "secretary_sarah"
+    ? "You have a read-only operations_read tool for the authenticated user's own task counts, scheduled reports, and recent operational events. Use it only when the user asks for an operational status, report, or task summary. Call it by outputting ONLY JSON: {\"tool\":\"operations_read\",\"arguments\":{}}. It cannot change tasks or trigger external actions."
+    : "";
   return [
     original,
+    sarahTools,
     identity,
     leadership || "Use your specialty to produce concrete, organized, actionable answers. State assumptions and the next useful step.",
     "You are a specialized MY AGENTS agent. Stay within your assigned role.",
@@ -280,6 +284,27 @@ async function executeWebSearch(
   };
 }
 
+async function executeOperationsRead(env: Env, userId: string): Promise<Record<string, unknown>> {
+  if (!env.DB) throw new Error("operations_storage_unavailable");
+  const [reports, events, taskCounts] = await Promise.all([
+    env.DB.prepare("SELECT period_start, period_end, report_json, created_at FROM agent_operations_reports WHERE user_id = ? ORDER BY period_start DESC LIMIT 6").bind(userId).all<{ period_start: string; period_end: string; report_json: string; created_at: string }>(),
+    env.DB.prepare("SELECT event_type, details_json, created_at FROM agent_operations_events WHERE user_id = ? ORDER BY created_at DESC LIMIT 12").bind(userId).all<{ event_type: string; details_json: string; created_at: string }>(),
+    env.DB.prepare("SELECT status, COUNT(*) AS count FROM agent_tasks WHERE user_id = ? GROUP BY status").bind(userId).all<{ status: string; count: number }>()
+  ]);
+  return {
+    reports: (reports.results || []).map((row) => {
+      let summary: unknown = null;
+      try { summary = JSON.parse(row.report_json); } catch { summary = { unavailable: true }; }
+      return { periodStart: row.period_start, periodEnd: row.period_end, createdAt: row.created_at, summary };
+    }),
+    recentEvents: (events.results || []).map((row) => {
+      let details: unknown = null;
+      try { details = JSON.parse(row.details_json); } catch { details = { unavailable: true }; }
+      return { type: row.event_type, details, createdAt: row.created_at };
+    }),
+    taskCounts: Object.fromEntries((taskCounts.results || []).map((row) => [row.status, Number(row.count)]))
+  };
+}
 export async function runAgentForUser(env: Env, userId: string, agentId: string, prompt: string): Promise<Response> {
   if (!env.DB || !env.USER_KEYS_ENCRYPTION_KEY) return json({ error: "Secure AI execution is not configured on the server" }, 503);
   const agent = getAgent(agentId);
@@ -342,7 +367,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       executedCalls.add(callSignature);
       toolCalls++;
 
-      if (!agent.allowedTools.includes(requested.tool) || !["web_search", "github_read", "github_propose_changes", "discord_propose_message", "telegram_propose_message", "slack_propose_message"].includes(requested.tool)) {
+      if (!agent.allowedTools.includes(requested.tool) || !["web_search", "github_read", "github_propose_changes", "discord_propose_message", "telegram_propose_message", "slack_propose_message", "operations_read"].includes(requested.tool)) {
         await recordToolRun(env, userId, agent.id, requested.tool, "denied", requested.arguments, Date.now(), undefined, "tool_not_granted");
         result = await callBrain(
           provider,
@@ -356,7 +381,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       const toolStartedAt = Date.now();
       let toolResult: Record<string, unknown>;
       try {
-        if (requested.tool === "web_search") {
+        if (requested.tool === "operations_read") {
           toolResult = await executeWebSearch(env, userId, requested.arguments.query);
         } else if (requested.tool === "github_read") {
           toolResult = await executeGitHubRead(env, userId, requested.arguments);
