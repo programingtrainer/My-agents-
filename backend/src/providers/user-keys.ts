@@ -2,6 +2,7 @@ import type { Env } from "../index";
 import { requireUser } from "../auth/routes";
 import { decryptProviderKey, encryptProviderKey, type ProviderId } from "../security/provider-keys";
 import { parseDiscordWebhookUrl } from "../security/discord-webhook";
+import { isTelegramBotToken } from "../security/telegram-bot";
 
 const providers = new Set<ProviderId>([
   "openai", "gemini", "groq", "github", "cloudflare", "huggingface",
