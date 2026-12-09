@@ -34,7 +34,7 @@ export async function handleUserProviderKeys(
   const validateMatch = /^\/v1\/providers\/validate\/([a-z0-9_-]+)$/.exec(pathname);
   if (request.method === "POST" && validateMatch) {
     const provider = validateMatch[1] as ProviderId;
-    const supported = new Set<ProviderId>(["openai", "gemini", "groq", "github", "discord"]);
+    const supported = new Set<ProviderId>(["openai", "gemini", "groq", "github", "discord", "telegram"]);
     if (!supported.has(provider)) {
       return json({ error: "Credential validation is not available for this integration" }, 422);
     }
@@ -73,6 +73,13 @@ export async function handleUserProviderKeys(
           "x-github-api-version": "2022-11-28",
           "user-agent": "MY-AGENTS-Credential-Validator"
         };
+      } else if (provider === "telegram") {
+        if (!/^\d{6,}:[A-Za-z0-9_-]{30,}$/.test(key)) {
+          await persistValidation("rejected");
+          return json({ ok: false, provider, validation: "rejected", message: "Use a valid Telegram bot token." }, 422);
+        }
+        endpoint = "https://api.telegram.org/bot" + key + "/getMe";
+        headers = {};
       } else if (provider === "discord") {
         const webhook = parseDiscordWebhookUrl(key);
         if (!webhook) {
@@ -92,6 +99,30 @@ export async function handleUserProviderKeys(
         redirect: "error",
         signal: AbortSignal.timeout(8000)
       });
+      if (provider === "telegram") {
+        let telegramResult: Record<string, unknown>;
+        try { telegramResult = await response.json() as Record<string, unknown>; }
+        catch {
+          await persistValidation("unavailable");
+          return json({ ok: false, provider, validation: "unavailable", message: "Telegram returned an unreadable validation response." }, 502);
+        }
+        if (response.ok && telegramResult.ok === true) {
+          await persistValidation("valid");
+          return json({
+            ok: true,
+            provider,
+            validation: "valid",
+            validatedAt: new Date().toISOString(),
+            message: "Telegram accepted the bot token. This does not verify permissions in every chat."
+          });
+        }
+        if (response.status === 429 || telegramResult.error_code === 429) {
+          await persistValidation("rate_limited");
+          return json({ ok: false, provider, validation: "rate_limited", message: "Telegram rate-limited the validation request." }, 429);
+        }
+        await persistValidation("rejected");
+        return json({ ok: false, provider, validation: "rejected", message: "Telegram rejected this bot token." }, 422);
+      }
       if (response.ok) {
         await persistValidation("valid");
         return json({
