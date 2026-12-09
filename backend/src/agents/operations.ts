@@ -84,7 +84,7 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
     ).bind(nowIso, nowIso),
     env.DB.prepare(
       "UPDATE agent_action_approvals SET status = CASE WHEN provider IN ('discord','telegram') THEN 'unknown' ELSE 'failed' END, " +
-      "result_json = CASE WHEN provider = 'discord' THEN ? ELSE ? END, updated_at = ? " +
+      "result_json = CASE WHEN provider IN ('discord','telegram') THEN ? ELSE ? END, updated_at = ? " +
       "WHERE status = 'executing' AND updated_at < ?"
     ).bind(
       JSON.stringify({ error: "discord_send_outcome_unknown" }),
