@@ -13,6 +13,7 @@ import type { TaskWorkflowParams } from "./agents/workflow";
 export { TaskWorkflow } from "./agents/workflow";
 import { handleAgentGroups } from "./agents/groups";
 import { handleGitHubRepositories } from "./github/repositories";
+import { handleGitHubApprovals } from "./github/approvals";
 import { handleAgentOperations, runScheduledOperations } from "./agents/operations";
 
 export interface Env {
@@ -61,6 +62,9 @@ export default {
 
     const githubResponse = await handleGitHubRepositories(request, env, url.pathname);
     if (githubResponse) return githubResponse;
+
+    const approvalsResponse = await handleGitHubApprovals(request, env, url.pathname);
+    if (approvalsResponse) return approvalsResponse;
 
     const taskResponse = await handleAgentTasks(request, env, url.pathname);
     if (taskResponse) return taskResponse;
