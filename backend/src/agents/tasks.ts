@@ -191,6 +191,10 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
       }
       return json({ error: "retry_already_running", message: "A retry for this task is already active." }, 409);
     }
+    if (!env.TASK_WORKFLOW) {
+      await updateTask(env, taskId, user.id, "failed");
+      return json({ error: "Durable task execution is not configured" }, 503);
+    }
     try {
       await env.TASK_WORKFLOW.create({ id: taskId, params: { taskId, userId: user.id } });
       return json({ ok: true, taskId, status: "queued", title, retryOfTaskId: source.id }, 202);
