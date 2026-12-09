@@ -118,7 +118,7 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
     const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
     const attachmentContext = typeof body.attachmentContext === "string" ? body.attachmentContext.trim() : "";
     if (!prompt || prompt.length > 5000) return json({ error: "Enter a task between 1 and 5000 characters" }, 400);
-    if (attachmentContext.length > 6000) return json({ error: "Attached text context exceeds the 6000-character limit" }, 400);
+    if (attachmentContext.length > 8000) return json({ error: "Attached text context exceeds the 8000-character limit" }, 400);
     if (!env.USER_KEYS_ENCRYPTION_KEY) return json({ error: "Secure AI execution is not configured" }, 503);
     if (!env.TASK_WORKFLOW) return json({ error: "Durable task execution is not configured" }, 503);
 
@@ -151,7 +151,9 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
       return json({ ok: true, taskId, status: "queued", title }, 202);
     } catch (error) {
       const message = error instanceof Error ? error.message : "workflow_start_failed";
-      await env.DB.prepare("DELETE FROM agent_task_context WHERE task_id = ? AND user_id = ?").bind(taskId, user.id).run();
+      try {
+        await env.DB.prepare("DELETE FROM agent_task_context WHERE task_id = ? AND user_id = ?").bind(taskId, user.id).run();
+      } catch { console.warn("Could not clean task attachment context after workflow start failure", { taskId }); }
       await updateTask(env, taskId, user.id, "failed");
       console.error("Could not start task workflow", { taskId, reason: message.slice(0, 160) });
       return json({ error: "task_workflow_start_failed", taskId }, 503);
