@@ -74,6 +74,22 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
   await env.DB.prepare("DELETE FROM agent_task_context WHERE created_at < ?")
     .bind(attachmentContextCutoff).run();
 
+  // Approval execution is idempotent per proposal branch. If a Worker dies
+  // mid-request, release the stale execution lease so the user can retry.
+  const approvalLeaseCutoff = new Date(scheduledAt - 5 * 60 * 1000).toISOString();
+  const approvalRetentionCutoff = new Date(scheduledAt - 90 * 86400000).toISOString();
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE agent_action_approvals SET status = 'expired', updated_at = ? WHERE status = 'pending' AND expires_at <= ?"
+    ).bind(nowIso, nowIso),
+    env.DB.prepare(
+      "UPDATE agent_action_approvals SET status = 'failed', result_json = ?, updated_at = ? WHERE status = 'executing' AND updated_at < ?"
+    ).bind(JSON.stringify({ error: "execution_lease_expired" }), nowIso, approvalLeaseCutoff),
+    env.DB.prepare(
+      "DELETE FROM agent_action_approvals WHERE status IN ('executed','rejected','failed','expired') AND updated_at < ?"
+    ).bind(approvalRetentionCutoff)
+  ]);
+
   // Detect long-running tasks without changing their state or interrupting a live Workflow.
   const stale = await env.DB.prepare(
     "SELECT id, user_id, status, updated_at, result FROM agent_tasks " +
