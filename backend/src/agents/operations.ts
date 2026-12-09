@@ -315,9 +315,9 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
   ]);
 
   const pendingCancellations = await env.DB.prepare(
-    "SELECT id, user_id, status, updated_at, result, plan_json, recovery_attempt_count, recovery_state FROM agent_tasks " +
+    "SELECT id, user_id, status, updated_at, result, plan_json, recovery_attempt_count, recovery_state, cancel_requested_at FROM agent_tasks " +
     "WHERE status = 'cancelling' AND cancel_requested_at IS NOT NULL ORDER BY cancel_requested_at LIMIT 100"
-  ).all<StaleTask>();
+  ).all<StaleTask & { cancel_requested_at: string }>();
 
   for (const task of pendingCancellations.results || []) {
     if (!env.TASK_WORKFLOW) continue;
@@ -337,8 +337,13 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
         await finalizePendingCancellation(env, task, new Date().toISOString());
       }
     } catch (error) {
-      // Keep the cancellation request durable. The Workflow checks the D1 marker
-      // before each phase, and this cron will retry termination on the next tick.
+      // If the Workflow instance is not yet available or terminate() is transiently
+      // unavailable, keep the marker briefly. The Workflow checks it before every
+      // phase; after two minutes the monitor finalizes the cancelled state.
+      const requestedAt = Date.parse(task.cancel_requested_at);
+      if (Number.isFinite(requestedAt) && scheduledAt - requestedAt >= 2 * 60 * 1000) {
+        await finalizePendingCancellation(env, task, nowIso);
+      }
       console.warn("Could not finish pending task cancellation", {
         taskId: task.id,
         reason: error instanceof Error ? error.message.slice(0, 120) : "workflow_cancel_unavailable"
@@ -456,7 +461,7 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
       env.DB.prepare(
         "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed, " +
         "SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed, " +
-        "SUM(CASE WHEN status IN ('queued','planning','running') THEN 1 ELSE 0 END) AS active " +
+        "SUM(CASE WHEN status IN ('queued','planning','running','cancelling') THEN 1 ELSE 0 END) AS active " +
         "FROM agent_tasks WHERE user_id = ? AND updated_at >= ? AND updated_at < ?"
       ).bind(row.user_id, periodStart, periodEnd).first<Record<string, number | null>>(),
       env.DB.prepare(
