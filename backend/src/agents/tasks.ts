@@ -2,7 +2,7 @@ import type { Env } from "../index";
 import { requireUser } from "../auth/routes";
 import { AGENTS, getAgent } from "./registry";
 import { buildTaskFeedbackLesson, sanitizeLearningFeedback } from "./learning";
-import { canRequestTaskCancellation, isTerminalWorkflowStatus } from "./task-coordination";
+import { canRequestTaskCancellation } from "./task-coordination";
 import { handleAgentRun } from "./run";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
@@ -237,7 +237,9 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
       const instance = await env.TASK_WORKFLOW.get(task.id);
       const workflowState = await instance.status();
       if (workflowState.status === "complete" || workflowState.status === "errored") {
-        const finalStatus = await reconcileCancellationTooLate(env, task.id, user.id, workflowState.status, task.result, now);
+        const latest = await env.DB.prepare("SELECT result FROM agent_tasks WHERE id = ? AND user_id = ?")
+          .bind(task.id, user.id).first<{ result: string | null }>();
+        const finalStatus = await reconcileCancellationTooLate(env, task.id, user.id, workflowState.status, latest?.result ?? task.result, now);
         return json({ error: "task_already_finished", status: finalStatus }, 409);
       }
       if (workflowState.status === "terminated") {
@@ -285,7 +287,7 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
     ).bind(taskId, user.id, title, source.prompt, now, now, source.id, user.id, source.id).run();
     if ((inserted.meta?.changes ?? 0) !== 1) {
       const active = await env.DB.prepare(
-        "SELECT COUNT(*) AS count FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running')"
+        "SELECT COUNT(*) AS count FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running','cancelling')"
       ).bind(user.id).first<{ count: number }>();
       if (Number(active?.count || 0) >= 3) {
         return json({ error: "active_task_limit_reached", activeTaskLimit: 3 }, 429);
