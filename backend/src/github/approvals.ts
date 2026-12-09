@@ -4,7 +4,7 @@ import { decryptProviderKey } from "../security/provider-keys";
 import { commitApprovedGitHubFiles, validateFiles } from "./repositories";
 import { parseDiscordWebhookUrl, validateDiscordMessage } from "../security/discord-webhook";
 import { isTelegramBotToken, isTelegramChatId, validateTelegramMessage } from "../security/telegram-bot";
-import { isSlackBotToken, isSlackChannelId, validateSlackMessage } from "../security/slack";
+import { isSlackBotToken, isSlackChannelId, sendSlackMessage, validateSlackMessage } from "../security/slack";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
   status,
@@ -277,55 +277,6 @@ async function sendTelegramMessage(
     messageId: String(message.message_id),
     chatId: String(chat?.id ?? chatId)
   };
-}
-
-async function sendSlackMessage(
-  botToken: string,
-  channelId: string,
-  text: string
-): Promise<Record<string, unknown>> {
-  if (!isSlackBotToken(botToken)) throw new Error("slack_bot_token_invalid");
-  let response: Response;
-  try {
-    response = await fetch("https://slack.com/api/chat.postMessage", {
-      method: "POST",
-      headers: {
-        authorization: "Bearer " + botToken,
-        "content-type": "application/json; charset=utf-8"
-      },
-      body: JSON.stringify({
-        channel: channelId,
-        text,
-        link_names: false,
-        parse: "none",
-        unfurl_links: false,
-        unfurl_media: false
-      }),
-      redirect: "error",
-      signal: AbortSignal.timeout(10000)
-    });
-  } catch {
-    throw new Error("slack_send_outcome_unknown");
-  }
-
-  let result: Record<string, unknown>;
-  try { result = await response.json() as Record<string, unknown>; }
-  catch {
-    if (response.status === 429) throw new Error("slack_rate_limited");
-    throw new Error("slack_send_outcome_unknown");
-  }
-  if (response.status === 429) throw new Error("slack_rate_limited");
-  if (response.status >= 500) throw new Error("slack_send_outcome_unknown");
-  if (!response.ok || result.ok !== true) {
-    const code = typeof result.error === "string" ? result.error : "rejected";
-    if (code === "ratelimited") throw new Error("slack_rate_limited");
-    if (code === "missing_scope") throw new Error("slack_missing_scope");
-    throw new Error("slack_send_rejected_" + code);
-  }
-  if (typeof result.ts !== "string" || typeof result.channel !== "string") {
-    throw new Error("slack_send_outcome_unknown");
-  }
-  return { provider: "slack", messageId: result.ts, channelId: result.channel };
 }
 
 async function sendDiscordWebhookMessage(webhookValue: string, content: string): Promise<Record<string, unknown>> {
