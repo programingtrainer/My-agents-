@@ -21,14 +21,14 @@ const RECOVERY_LEASE_MS = 5 * 60 * 1000;
 function isTransientWorkflowFailure(error: { name?: string; message?: string } | undefined): boolean {
   if (!error || error.name === "NonRetryableError") return false;
   const message = String(error.message || "").toLowerCase();
-  return /(?:provider_error_)(?:408|425|429|500|502|503|504)\\b|\\b(?:408|425|429|500|502|503|504)\\b|timeout|timed out|temporarily unavailable|overloaded|fetch failed|connection reset|econnreset|etimedout|network error/i.test(message);
+  return /(?:provider_error_)(?:408|425|429|500|502|503|504)\b|\b(?:408|425|429|500|502|503|504)\b|timeout|timed out|temporarily unavailable|overloaded|fetch failed|connection reset|econnreset|etimedout|network error/i.test(message);
 }
 
 function recoveryErrorCode(error: { name?: string; message?: string } | undefined): string {
   if (!error) return "workflow_error_unknown";
   if (error.name === "NonRetryableError") return "non_retryable_workflow_error";
   const message = String(error.message || "").toLowerCase();
-  const providerStatus = message.match(/(?:provider_error_)(408|425|429|500|502|503|504)\\b/);
+  const providerStatus = message.match(/(?:provider_error_)(408|425|429|500|502|503|504)\b/);
   if (providerStatus) return "provider_http_" + providerStatus[1];
   if (/timeout|timed out/.test(message)) return "workflow_timeout";
   if (/fetch failed|network|connection reset|econnreset|etimedout/.test(message)) return "network_error";
@@ -217,8 +217,8 @@ function buildHourlyPdfBase64(report: {
     "Active at generation: " + report.activeAtGeneration,
     "Stalled for over 45 minutes: " + report.stalledAtGeneration,
     "",
-    "This is an automated operational snapshot. A stalled task is flagged for review;",
-    "the monitor does not terminate a running workflow."
+    "This is an automated operational snapshot. Stalled tasks are inspected;",
+    "eligible transient failures may be restarted from a persisted safe checkpoint."
   ];
   const commands = ["BT", "/F1 16 Tf", "50 790 Td", "(" + pdfEscape(lines[0]) + ") Tj", "/F1 10 Tf"];
   for (const line of lines.slice(1)) {
