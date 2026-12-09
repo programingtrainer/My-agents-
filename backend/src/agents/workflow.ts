@@ -239,9 +239,16 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
         return { status: "completed" };
       });
       await step.do("cleanup-task-attachment-context", async () => {
-        await this.env.DB?.prepare("DELETE FROM agent_task_context WHERE task_id = ? AND user_id = ?")
-          .bind(taskId, userId).run();
-        return { status: "cleaned" };
+        try {
+          await this.env.DB?.prepare("DELETE FROM agent_task_context WHERE task_id = ? AND user_id = ?")
+            .bind(taskId, userId).run();
+        } catch (cleanupError) {
+          console.warn("Could not clean completed task attachment context", {
+            taskId,
+            reason: cleanupError instanceof Error ? cleanupError.message : "cleanup_failed"
+          });
+        }
+        return { status: "cleanup_attempted" };
       });
       return { taskId, status: "completed" };
     } catch (error) {
@@ -255,8 +262,15 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
         ).bind(taskId + "-failure", userId, taskId,
           ("A coordinated run failed (category: " + category + "). Verify provider availability, permissions, and missing evidence before finalizing.").slice(0, 1200),
           new Date().toISOString()).run();
-        await this.env.DB?.prepare("DELETE FROM agent_task_context WHERE task_id = ? AND user_id = ?")
-          .bind(taskId, userId).run();
+        try {
+          await this.env.DB?.prepare("DELETE FROM agent_task_context WHERE task_id = ? AND user_id = ?")
+            .bind(taskId, userId).run();
+        } catch (cleanupError) {
+          console.warn("Could not clean failed task attachment context", {
+            taskId,
+            reason: cleanupError instanceof Error ? cleanupError.message : "cleanup_failed"
+          });
+        }
         return { status: "failed" };
       });
       console.error("Durable task workflow failed", { taskId, reason: category });
