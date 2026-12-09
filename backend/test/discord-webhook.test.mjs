@@ -45,6 +45,7 @@ test("rejects common credential patterns and Discord webhook URLs in message tex
     "AIza" + "a".repeat(24),
     "ghp_" + "a".repeat(24),
     "xoxb-" + "a".repeat(24),
+    "123456789:" + "a".repeat(36),
     "-----BEGIN PRIVATE KEY-----",
     "https://discord.com/api/webhooks/123/secret-token"
   ];

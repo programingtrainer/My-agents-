@@ -58,7 +58,7 @@ private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, INTEGRATIONS, ROUTER,
 private data class Agent(val id:String,val name:String,val group:String,val center:String,val approval:Boolean)
 private data class AgentGroup(val id:String,val agentCount:Int,val agents:List<Pair<String,String>>)
 private data class ApprovalFile(val path:String,val content:String)
-private data class AgentApproval(val id:String,val agentId:String,val provider:String,val actionType:String,val repository:String,val summary:String,val commitMessage:String,val messageContent:String,val files:List<ApprovalFile>,val status:String,val branchUrl:String?,val commitSha:String?,val messageId:String?,val expiresAt:String)
+private data class AgentApproval(val id:String,val agentId:String,val provider:String,val actionType:String,val repository:String,val summary:String,val commitMessage:String,val messageContent:String,val messageTarget:String,val files:List<ApprovalFile>,val status:String,val branchUrl:String?,val commitSha:String?,val messageId:String?,val expiresAt:String)
 private data class GroupMessage(val id:String,val role:String,val agentId:String?,val content:String)
 private data class ChatMessage(val id:String,val role:String,val content:String,val provider:String?=null,val model:String?=null,val pending:Boolean=false,val failed:Boolean=false)
 private data class LocalAttachment(val uri:Uri,val name:String,val mimeType:String?)
@@ -224,7 +224,7 @@ fun MyAgentsApp(){
     AgentApproval(
      item.optString("id"),item.optString("agentId"),item.optString("provider"),item.optString("actionType"),
      item.optString("repository"),item.optString("summary"),item.optString("commitMessage"),
-     item.optString("messageContent"),files,item.optString("status"),
+     item.optString("messageContent"),item.optString("messageTarget"),files,item.optString("status"),
      result?.optString("branchUrl")?.takeIf{it.isNotBlank()&&it!="null"},
      result?.optString("commitSha")?.takeIf{it.isNotBlank()&&it!="null"},
      result?.optString("messageId")?.takeIf{it.isNotBlank()&&it!="null"},item.optString("expiresAt")
@@ -240,9 +240,11 @@ fun MyAgentsApp(){
    val result=ApiClient.request("POST","/v1/approvals/$id/decision",JSONObject().put("decision",decision),token)
    if(decision=="approve"){
     val output=result.optJSONObject("result")
-    note=if(output?.optString("provider")=="discord")
-     s("تم إرسال الرسالة إلى Discord.","Message sent to Discord.")
-    else s("تم إنشاء فرع مستقل في GitHub: ","Created a separate GitHub branch: ")+(output?.optString("branch")?:"")
+    note=when(output?.optString("provider")){
+     "discord"->s("تم إرسال الرسالة إلى Discord.","Message sent to Discord.")
+     "telegram"->s("تم إرسال الرسالة إلى Telegram.","Message sent to Telegram.")
+     else->s("تم إنشاء فرع مستقل في GitHub: ","Created a separate GitHub branch: ")+(output?.optString("branch")?:"")
+    }
    }else note=s("تم رفض الطلب. لم يتم تنفيذ أي إجراء خارجي.","Proposal rejected. No external action was performed.")
    refresh()
   }catch(e:Exception){
@@ -253,7 +255,7 @@ fun MyAgentsApp(){
  }}
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
   PageHeader(s("موافقات إجراءات الوكلاء","AGENT ACTION APPROVALS"),back)
-  Text(s("لا ينفذ الوكلاء أي إجراء خارجي دون موافقتك. تعديلات GitHub تُرفع على فرع مستقل ولا تُدمج إلى main. رسائل Discord تُرسل إلى Webhook المحفوظ فقط بعد مراجعة النص والموافقة.","Agents cannot perform external actions without your approval. GitHub changes go to a separate branch and are never merged into main. Discord messages are sent only to your saved webhook after you review and approve the exact text."),color=muted,style=MaterialTheme.typography.bodySmall)
+  Text(s("لا ينفذ الوكلاء أي إجراء خارجي دون موافقتك. تعديلات GitHub تُرفع على فرع مستقل ولا تُدمج إلى main. رسائل Discord وTelegram لا تُرسل إلا بعد مراجعة النص والوجهة والموافقة.","Agents cannot perform external actions without your approval. GitHub changes go to a separate branch and are never merged into main. Discord and Telegram messages are sent only after you review the exact text and destination and approve."),color=muted,style=MaterialTheme.typography.bodySmall)
   if(note!=null)Surface(color=Color(0xFF172B3D),shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()){
    Text(note!!,Modifier.padding(11.dp),color=cyan,style=MaterialTheme.typography.bodySmall)
   }
@@ -268,14 +270,15 @@ fun MyAgentsApp(){
        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
         Text(approval.repository,color=cyan,fontWeight=FontWeight.Bold)
         Text(approval.summary,color=Color.White,style=MaterialTheme.typography.bodyMedium)
-        Text(approval.agentId+" • "+if(approval.provider=="discord")s("رسالة Discord","Discord message") else approval.files.size.toString()+" "+s("ملف","files"),color=muted,style=MaterialTheme.typography.labelSmall)
+        Text(approval.agentId+" • "+if(approval.provider!="github")approval.provider.uppercase()+" "+s("رسالة","message") else approval.files.size.toString()+" "+s("ملف","files"),color=muted,style=MaterialTheme.typography.labelSmall)
        }
        Text(approval.status.uppercase(),color=when(approval.status){"pending"->Color(0xFFFFC46B);"executed"->green;"rejected"->muted;"failed"->Color(0xFFFF8A80);"unknown"->Color(0xFFFFC46B);else->cyan},style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
       }
       if(approval.commitMessage.isNotBlank())Text(s("رسالة الـCommit: ","Commit message: ")+approval.commitMessage,color=muted,style=MaterialTheme.typography.bodySmall)
       if(approval.messageContent.isNotBlank())Surface(color=Color(0xFF0B1422),shape=RoundedCornerShape(10.dp),modifier=Modifier.fillMaxWidth()){
        Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-        Text(s("معاينة رسالة Discord","DISCORD MESSAGE PREVIEW"),color=cyan,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
+        Text(if(approval.provider=="discord")s("معاينة رسالة Discord","DISCORD MESSAGE PREVIEW") else s("معاينة رسالة Telegram","TELEGRAM MESSAGE PREVIEW"),color=cyan,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
+        if(approval.messageTarget.isNotBlank())Text(s("الوجهة: ","Destination: ")+approval.messageTarget,color=muted,style=MaterialTheme.typography.labelSmall)
         Text(approval.messageContent,color=Color(0xFFD5E1EF),style=MaterialTheme.typography.bodyMedium)
        }
       }
@@ -290,8 +293,8 @@ fun MyAgentsApp(){
        }
       }
       if(approval.status=="executed"){
-       if(approval.provider=="discord"){
-        Text(s("تم إرسال الرسالة إلى Discord.","Message sent to Discord."),color=green,style=MaterialTheme.typography.bodySmall)
+       if(approval.provider!="github"){
+        Text(if(approval.provider=="discord")s("تم إرسال الرسالة إلى Discord.","Message sent to Discord.") else s("تم إرسال الرسالة إلى Telegram.","Message sent to Telegram."),color=green,style=MaterialTheme.typography.bodySmall)
         approval.messageId?.let{Text("Message ID: "+it,color=muted,style=MaterialTheme.typography.labelSmall)}
        }else{
         approval.branchUrl?.let{Text(it,color=green,style=MaterialTheme.typography.bodySmall)}
@@ -299,11 +302,11 @@ fun MyAgentsApp(){
         Text(s("تم إنشاء التعديلات على فرع منفصل. لم يتم الدمج إلى الفرع الرئيسي.","Changes were committed to a separate branch. Nothing was merged into the default branch."),color=green,style=MaterialTheme.typography.bodySmall)
        }
       }
-      if(approval.status=="unknown")Text(s("تعذر التأكد هل أُرسلت الرسالة. افحص قناة Discord يدويًا قبل أي محاولة أخرى لتجنب التكرار.","Send outcome is unknown. Check the Discord channel before any further attempt to avoid duplicates."),color=Color(0xFFFFC46B),style=MaterialTheme.typography.bodySmall)
+      if(approval.status=="unknown")Text(s("تعذر التأكد هل أُرسلت الرسالة. افحص الوجهة يدويًا قبل أي محاولة أخرى لتجنب التكرار.","Send outcome is unknown. Check the destination before any further attempt to avoid duplicates."),color=Color(0xFFFFC46B),style=MaterialTheme.typography.bodySmall)
       if(approval.status=="pending"||approval.status=="failed"){
        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
         Button({decide(approval.id,"approve")},Modifier.weight(1f),enabled=busyId!=approval.id,shape=RoundedCornerShape(11.dp)){
-         Text(if(approval.status=="failed")s("إعادة المحاولة","RETRY") else if(approval.provider=="discord")s("موافقة وإرسال","APPROVE & SEND") else s("موافقة وتنفيذ","APPROVE & COMMIT"))
+         Text(if(approval.status=="failed")s("إعادة المحاولة","RETRY") else if(approval.provider!="github")s("موافقة وإرسال","APPROVE & SEND") else s("موافقة وتنفيذ","APPROVE & COMMIT"))
         }
         OutlinedButton({decide(approval.id,"reject")},Modifier.weight(1f),enabled=busyId!=approval.id&&approval.status=="pending",shape=RoundedCornerShape(11.dp)){
          Text(s("رفض","REJECT"))
@@ -457,7 +460,7 @@ fun MyAgentsApp(){
    ActionTile(s("راوتر الذكاء","AI ROUTER"),s("اختيار المزوّد","Choose provider"),Modifier.weight(1f),router)
   }
   ActionTile(s("مستودعات GitHub","GITHUB REPOSITORIES"),s("إنشاء مستودع ورفع ملفات المشروع","Create a repository for project files"),Modifier.fillMaxWidth(),github)
-  ActionTile(s("موافقات تعديلات الوكلاء","AGENT CHANGE APPROVALS"),s("راجع التعديلات المقترحة قبل رفعها إلى GitHub","Review proposed changes before they are committed to GitHub"),Modifier.fillMaxWidth(),approvals)
+  ActionTile(s("موافقات إجراءات الوكلاء","AGENT ACTION APPROVALS"),s("راجع تعديلات GitHub ورسائل Discord وTelegram قبل التنفيذ","Review GitHub changes and Discord/Telegram messages before execution"),Modifier.fillMaxWidth(),approvals)
   ActionTile(s("مركز المهام الذكي","MULTI-AGENT TASK CENTER"),s("سيد يخطط ويوزع المهمة ويتابع نتائج الوكلاء","Sayed plans, delegates and combines agent results"),Modifier.fillMaxWidth(),tasks)
   ActionTile(s("مركز التقارير والمراقبة","OPERATIONS & REPORTS"),s("تقارير ساعة بساعة وتنبيهات المهام المتوقفة","Hourly activity reports and stalled-task alerts"),Modifier.fillMaxWidth(),operations)
   ActionTile(s("محادثات المجموعات","AGENT GROUP CHATS"),s("تحدث مع الفريق أو وجّه الأمر لوكيل بالاسم","Talk to a team or address an agent by name"),Modifier.fillMaxWidth(),groups)
@@ -988,7 +991,7 @@ fun MyAgentsApp(){
   val credentials=response.optJSONObject("credentials")?:response.optJSONObject("providers")?:JSONObject()
   val capabilities=response.optJSONObject("capabilities")?:JSONObject()
   val validations=response.optJSONObject("validations")?:JSONObject()
-  val implemented=setOf("openai","gemini","groq","github","tavily","discord")
+  val implemented=setOf("openai","gemini","groq","github","tavily","discord","telegram")
   status=services.associate{(id,_)->
    val capability=capabilities.optJSONObject(id)
    val validation=validations.optJSONObject(id)
@@ -1013,9 +1016,11 @@ fun MyAgentsApp(){
  fun validate(id:String){scope.launch{busy=id;try{
   val result=ApiClient.request("POST","/v1/providers/validate/$id",JSONObject(),token)
   refresh()
-  note=if(result.optString("validation")=="valid")
-   s("تم قبول المفتاح من مزوّد الخدمة. هذا لا يضمن كل الصلاحيات الاختيارية.","Provider accepted the credential. This does not verify every optional permission.")
-  else s("نتيجة التحقق: "+result.optString("validation"),"Validation result: "+result.optString("validation"))
+  note=if(result.optString("validation")=="valid"){
+   if(id=="telegram")
+    s("تم التحقق من هوية البوت. الإرسال يعتمد أيضًا على صلاحية البوت في المحادثة المستهدفة.","Bot identity verified. Sending also depends on the bot's access to the target chat.")
+   else s("تم قبول بيانات الاتصال من مزوّد الخدمة.","The provider accepted the connection credential.")
+  }else s("نتيجة التحقق: "+result.optString("validation"),"Validation result: "+result.optString("validation"))
  }catch(e:Exception){try{refresh()}catch(_:Exception){};note=e.message?:s("تعذر التحقق من المفتاح","Could not validate credential")};busy=null}}
  val savedCount=status.values.count{it.credentialSaved}
  val implementedCount=status.values.count{it.available}
@@ -1048,7 +1053,7 @@ fun MyAgentsApp(){
   }
   LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=8.dp)){
    items(services.filter{it.first.contains(query,true)||it.second.contains(query,true)}){(id,name)->
-    IntegrationCard(id,name,status[id]?:IntegrationStatus(false,id in setOf("openai","gemini","groq","github","tavily")),busy==id,{save(id,it)},{delete(id)},{validate(id)})
+    IntegrationCard(id,name,status[id]?:IntegrationStatus(false,id in setOf("openai","gemini","groq","github","tavily","discord","telegram")),busy==id,{save(id,it)},{delete(id)},{validate(id)})
    }
   }
  }
@@ -1077,9 +1082,9 @@ fun MyAgentsApp(){
    }
    AnimatedVisibility(expanded){
     Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
-     OutlinedTextField(secret,{secret=it},Modifier.fillMaxWidth(),label={Text(if(id=="discord")s("رابط Discord Webhook","Discord webhook URL") else if(state.credentialSaved)s("مفتاح جديد للاستبدال","New key to replace") else s("مفتاح API أو رمز وصول","API key / Access token"))},visualTransformation=PasswordVisualTransformation(),singleLine=true)
+     OutlinedTextField(secret,{secret=it},Modifier.fillMaxWidth(),label={Text(if(id=="discord")s("رابط Discord Webhook","Discord webhook URL") else if(id=="telegram")s("Telegram Bot Token","Telegram bot token") else if(state.credentialSaved)s("مفتاح جديد للاستبدال","New key to replace") else s("مفتاح API أو رمز وصول","API key / Access token"))},visualTransformation=PasswordVisualTransformation(),singleLine=true)
      Button({save(secret);secret=""},Modifier.fillMaxWidth(),enabled=!busy&&secret.trim().length>=8){Text(if(state.credentialSaved)s("تحديث المفتاح","UPDATE KEY") else s("حفظ المفتاح","SAVE KEY"))}
-     if(state.credentialSaved&&state.available&&id in setOf("openai","gemini","groq","github","discord")) {
+     if(state.credentialSaved&&state.available&&id in setOf("openai","gemini","groq","github","discord","telegram")) {
       OutlinedButton(validate,Modifier.fillMaxWidth(),enabled=!busy){Text(s("التحقق من صلاحية المفتاح","VALIDATE CREDENTIAL"))}
      }
      if(state.credentialSaved)TextButton(delete,Modifier.fillMaxWidth(),enabled=!busy){Text(s("إزالة المفتاح المحفوظ","REMOVE SAVED KEY"))}
