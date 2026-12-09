@@ -2,13 +2,14 @@ import type { Env } from "../index";
 import { requireUser } from "../auth/routes";
 import { AGENTS, getAgent } from "./registry";
 import { handleAgentRun } from "./run";
+import { parseAgentPlanText, type AgentPlanStep } from "./planner";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
 
 type GroupMessage = { id: string; group_id: string; role: string; agent_id: string | null; content: string; created_at: string };
-type PlannedStep = { agentId: string; objective: string; parallelGroup: number };
+type PlannedStep = AgentPlanStep;
 
 async function invoke(request: Request, env: Env, agentId: string, prompt: string): Promise<string> {
   const url = new URL(request.url);
@@ -26,37 +27,7 @@ async function invoke(request: Request, env: Env, agentId: string, prompt: strin
   return data.result;
 }
 
-function parsePlan(text: string, groupAgents: typeof AGENTS): PlannedStep[] {
-  const cleaned = text.trim().replace(/^\x60{3}(?:json)?\s*/i, "").replace(/\s*\x60{3}$/i, "");
-  const start = cleaned.indexOf("{");
-  const end = cleaned.lastIndexOf("}");
-  if (start < 0 || end <= start) throw new Error("group_planner_invalid_json");
-  const parsed = JSON.parse(cleaned.slice(start, end + 1)) as { steps?: unknown };
-  if (!Array.isArray(parsed.steps) || parsed.steps.length < 1 || parsed.steps.length > 12) throw new Error("group_planner_invalid_steps");
-  const allowed = new Set(groupAgents.map((agent) => agent.id));
-  const seen = new Set<string>();
-  const steps = parsed.steps.map((raw, index) => {
-    if (!raw || typeof raw !== "object") throw new Error("group_planner_invalid_step");
-    const item = raw as Record<string, unknown>;
-    const agentId = typeof item.agentId === "string" ? item.agentId : "";
-    const objective = typeof item.objective === "string" ? item.objective.trim() : "";
-    const parallelGroup = item.parallelGroup === undefined ? index : item.parallelGroup;
-    if (!allowed.has(agentId) || !objective || objective.length > 1200 || seen.has(agentId)) throw new Error("group_planner_invalid_assignment");
-    if (!Number.isInteger(parallelGroup) || (parallelGroup as number) < 0 || (parallelGroup as number) > 3) throw new Error("group_planner_invalid_parallel_group");
-    seen.add(agentId);
-    return { agentId, objective, parallelGroup: parallelGroup as number };
-  });
-  const sizes = new Map<number, number>();
-  const order: number[] = [];
-  for (const step of steps) {
-    sizes.set(step.parallelGroup, (sizes.get(step.parallelGroup) || 0) + 1);
-    if (order[order.length - 1] !== step.parallelGroup) order.push(step.parallelGroup);
-  }
-  if (order.length && order[0] !== 0) throw new Error("group_planner_groups_must_start_at_zero");
-  if (order.some((group, index) => index > 0 && group !== order[index - 1] + 1)) throw new Error("group_planner_groups_must_be_contiguous");
-  if ([...sizes.values()].some((size) => size > 4)) throw new Error("group_planner_parallel_limit_exceeded");
-  return steps;
-}
+
 
 export async function handleAgentGroups(request: Request, env: Env, pathname: string): Promise<Response | null> {
   if (pathname !== "/v1/groups" && !pathname.startsWith("/v1/groups/")) return null;
@@ -141,7 +112,7 @@ export async function handleAgentGroups(request: Request, env: Env, pathname: st
     const planText = await invoke(request, env, "chief_sayed", planning);
     let plan: PlannedStep[];
     try {
-      plan = parsePlan(planText, groupAgents);
+      plan = parseAgentPlanText(planText, new Set(groupAgents.map((agent) => agent.id)));
     } catch (firstError) {
       const repairPrompt = [
         "Your previous planner response did not pass strict JSON/schema validation.",
@@ -152,7 +123,7 @@ export async function handleAgentGroups(request: Request, env: Env, pathname: st
         "Original planning request:\n" + planning
       ].join("\n\n");
       const repairedText = await invoke(request, env, "chief_sayed", repairPrompt);
-      plan = parsePlan(repairedText, groupAgents);
+      plan = parseAgentPlanText(repairedText, new Set(groupAgents.map((agent) => agent.id)));
     }
     const results: Array<{ agentId: string; agentName: string; result: string }> = [];
     const parallelGroups = [...new Set(plan.map((step) => step.parallelGroup))];
