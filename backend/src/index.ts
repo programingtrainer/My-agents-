@@ -91,9 +91,13 @@ export default {
       if (!user) return json({ error: "Authentication required" }, 401);
       if (!env.DB) return json({ error: "Database is not configured" }, 503);
       const rows = await env.DB.prepare(
-        "SELECT provider FROM user_integrations WHERE user_id = ?"
-      ).bind(user.id).all<{ provider: string }>();
+        "SELECT provider, validation_status, validated_at FROM user_integrations WHERE user_id = ?"
+      ).bind(user.id).all<{ provider: string; validation_status: string; validated_at: string | null }>();
       const configured = new Set((rows.results || []).map((row) => row.provider));
+      const validationByProvider = new Map((rows.results || []).map((row) => [row.provider, {
+        status: row.validation_status || "unverified",
+        validatedAt: row.validated_at
+      }]));
       const providerIds = [
         "openai", "gemini", "groq", "github", "cloudflare", "huggingface",
         "telegram", "discord", "slack", "notion", "supabase", "firebase",
@@ -108,6 +112,10 @@ export default {
         capabilities: Object.fromEntries(providerIds.map((provider) => [provider, {
           available: available.has(provider),
           credentialSaved: configured.has(provider)
+        }])),
+        validations: Object.fromEntries(providerIds.map((provider) => [provider, validationByProvider.get(provider) || {
+          status: "unverified",
+          validatedAt: null
         }]))
       });
     }
