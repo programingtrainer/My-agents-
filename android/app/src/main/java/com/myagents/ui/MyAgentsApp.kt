@@ -249,7 +249,7 @@ fun MyAgentsApp(){
  }}
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
   PageHeader(s("موافقات تعديلات GitHub","GITHUB CHANGE APPROVALS"),back)
-  Text(s("الوكلاء لا يكتبون في المستودع مباشرة. راجع الملفات ثم وافق أو ارفض. الموافقة تنشئ فرعًا مستقلًا فقط ولا تدمج إلى main.","Agents cannot write directly to your repository. Review the files, then approve or reject. Approval creates a separate branch and never merges into main."),color=muted,style=MaterialTheme.typography.bodySmall)
+  Text(s("الوكلاء لا يكتبون في المستودع مباشرة. راجع محتوى كل ملف؛ قد ينشئ أو يستبدل ملفًا بالمسار نفسه. الموافقة تنشئ فرعًا مستقلًا فقط ولا تدمج إلى main.","Agents cannot write directly to your repository. Review every file; a proposal may create or replace a file at the same path. Approval creates a separate branch and never merges into main."),color=muted,style=MaterialTheme.typography.bodySmall)
   if(note!=null)Surface(color=Color(0xFF172B3D),shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()){
    Text(note!!,Modifier.padding(11.dp),color=cyan,style=MaterialTheme.typography.bodySmall)
   }
