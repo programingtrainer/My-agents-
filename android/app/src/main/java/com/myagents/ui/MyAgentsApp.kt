@@ -460,7 +460,7 @@ fun MyAgentsApp(){
    ActionTile(s("راوتر الذكاء","AI ROUTER"),s("اختيار المزوّد","Choose provider"),Modifier.weight(1f),router)
   }
   ActionTile(s("مستودعات GitHub","GITHUB REPOSITORIES"),s("إنشاء مستودع ورفع ملفات المشروع","Create a repository for project files"),Modifier.fillMaxWidth(),github)
-  ActionTile(s("موافقات تعديلات الوكلاء","AGENT CHANGE APPROVALS"),s("راجع التعديلات المقترحة قبل رفعها إلى GitHub","Review proposed changes before they are committed to GitHub"),Modifier.fillMaxWidth(),approvals)
+  ActionTile(s("موافقات إجراءات الوكلاء","AGENT ACTION APPROVALS"),s("راجع تعديلات GitHub ورسائل Discord وTelegram قبل التنفيذ","Review GitHub changes and Discord/Telegram messages before execution"),Modifier.fillMaxWidth(),approvals)
   ActionTile(s("مركز المهام الذكي","MULTI-AGENT TASK CENTER"),s("سيد يخطط ويوزع المهمة ويتابع نتائج الوكلاء","Sayed plans, delegates and combines agent results"),Modifier.fillMaxWidth(),tasks)
   ActionTile(s("مركز التقارير والمراقبة","OPERATIONS & REPORTS"),s("تقارير ساعة بساعة وتنبيهات المهام المتوقفة","Hourly activity reports and stalled-task alerts"),Modifier.fillMaxWidth(),operations)
   ActionTile(s("محادثات المجموعات","AGENT GROUP CHATS"),s("تحدث مع الفريق أو وجّه الأمر لوكيل بالاسم","Talk to a team or address an agent by name"),Modifier.fillMaxWidth(),groups)
