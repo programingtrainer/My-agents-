@@ -357,19 +357,21 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
   const taskMatch = /^\/v1\/tasks\/([a-f0-9-]+)$/.exec(pathname);
   if (taskMatch && request.method === "GET") {
     const task = await env.DB.prepare(
-      "SELECT id, title, prompt, status, retry_of_task_id, plan_json, result, review_json, created_at, updated_at, recovery_attempt_count, recovery_state, recovery_last_at, recovery_last_error, cancel_requested_at, cancelled_at, cancel_reason FROM agent_tasks WHERE id = ? AND user_id = ?"
+      "SELECT id, title, prompt, CASE WHEN cancel_state = 'cancelled' THEN 'cancelled' WHEN cancel_state = 'requested' THEN 'cancelling' ELSE status END AS status, retry_of_task_id, plan_json, result, review_json, created_at, updated_at, recovery_attempt_count, recovery_state, recovery_last_at, recovery_last_error, cancel_state, cancel_requested_at, cancelled_at, cancel_reason FROM agent_tasks WHERE id = ? AND user_id = ?"
     ).bind(taskMatch[1], user.id).first<TaskRow>();
     if (!task) return json({ error: "Task not found" }, 404);
     const steps = await env.DB.prepare(
       "SELECT sequence_no, parallel_group AS parallelGroup, agent_id, objective, status, result, error, attempt_count AS attemptCount, created_at, updated_at, depends_on_json AS dependsOnJson FROM agent_task_steps WHERE task_id = ? AND user_id = ? ORDER BY sequence_no"
     ).bind(task.id, user.id).all<TaskStepProgressRow>();
+    const effectiveTaskStatus = task.cancel_state === "cancelled" ? "cancelled" : task.cancel_state === "requested" ? "cancelling" : task.status;
     const stepRows = (steps.results || []).map((step) => {
       let dependsOn: number[] = [];
       try {
         const parsed = JSON.parse(step.dependsOnJson || "[]");
         if (Array.isArray(parsed)) dependsOn = parsed.filter((value): value is number => Number.isInteger(value) && value > 0);
       } catch { /* Legacy step rows have no dependency metadata. */ }
-      return { ...step, dependsOn };
+      const effectiveStepStatus = effectiveTaskStatus === "cancelled" && (step.status === "pending" || step.status === "running") ? "cancelled" : step.status;
+      return { ...step, status: effectiveStepStatus, dependsOn };
     });
     const progress = {
       total: stepRows.length,
@@ -385,7 +387,7 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
 
   if (pathname === "/v1/tasks" && request.method === "GET") {
     const rows = await env.DB.prepare(
-      "SELECT t.id, t.title, t.status, t.retry_of_task_id, t.created_at, t.updated_at, t.recovery_attempt_count, t.recovery_state, t.recovery_last_at, t.recovery_last_error, t.cancel_requested_at, t.cancelled_at, t.cancel_reason, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id) AS total_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'completed') AS completed_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'running') AS running_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'failed') AS failed_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'cancelled') AS cancelled_steps FROM agent_tasks t WHERE t.user_id = ? ORDER BY t.created_at DESC LIMIT 50"
+      "SELECT t.id, t.title, CASE WHEN t.cancel_state = 'cancelled' THEN 'cancelled' WHEN t.cancel_state = 'requested' THEN 'cancelling' ELSE t.status END AS status, t.retry_of_task_id, t.created_at, t.updated_at, t.recovery_attempt_count, t.recovery_state, t.recovery_last_at, t.recovery_last_error, t.cancel_state, t.cancel_requested_at, t.cancelled_at, t.cancel_reason, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id) AS total_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'completed') AS completed_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'running') AS running_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'failed') AS failed_steps, (CASE WHEN t.cancel_state = 'cancelled' THEN (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status IN ('pending','running')) ELSE 0 END) AS cancelled_steps FROM agent_tasks t WHERE t.user_id = ? ORDER BY t.created_at DESC LIMIT 50"
     ).bind(user.id).all();
     const active = await env.DB.prepare(
       "SELECT COUNT(*) AS active_count FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running') AND cancel_state != 'cancelled'"
