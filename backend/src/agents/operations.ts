@@ -68,6 +68,11 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
   const now = new Date(scheduledAt);
   const nowIso = now.toISOString();
   const staleCutoff = new Date(scheduledAt - 45 * 60 * 1000).toISOString();
+  // Attachment context is temporary execution data, never task history. Keep a
+  // 24-hour safety TTL in case a Workflow cannot reach its terminal cleanup step.
+  const attachmentContextCutoff = new Date(scheduledAt - 24 * 60 * 60 * 1000).toISOString();
+  await env.DB.prepare("DELETE FROM agent_task_context WHERE created_at < ?")
+    .bind(attachmentContextCutoff).run();
 
   // Detect long-running tasks without changing their state or interrupting a live Workflow.
   const stale = await env.DB.prepare(
