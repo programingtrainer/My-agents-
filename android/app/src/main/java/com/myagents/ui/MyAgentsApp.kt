@@ -895,7 +895,7 @@ fun MyAgentsApp(){
   note=if(result.optString("validation")=="valid")
    s("تم قبول المفتاح من مزوّد الخدمة. هذا لا يضمن كل الصلاحيات الاختيارية.","Provider accepted the credential. This does not verify every optional permission.")
   else s("نتيجة التحقق: "+result.optString("validation"),"Validation result: "+result.optString("validation"))
- }catch(e:Exception){note=e.message?:s("تعذر التحقق من المفتاح","Could not validate credential")};busy=null}}
+ }catch(e:Exception){try{refresh()}catch(_:Exception){};note=e.message?:s("تعذر التحقق من المفتاح","Could not validate credential")};busy=null}}
  val savedCount=status.values.count{it.credentialSaved}
  val implementedCount=status.values.count{it.available}
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
