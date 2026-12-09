@@ -13,6 +13,9 @@ type ApprovalPayload = {
   files?: Array<{ path: string; content: string }>;
   content?: string;
   webhookFingerprint?: string;
+  tokenFingerprint?: string;
+  chatId?: string;
+  text?: string;
 };
 
 async function fingerprint(value: string): Promise<string> {
@@ -124,6 +127,103 @@ export async function createDiscordApproval(
     messageLength: message.length,
     expiresAt,
     note: "No Discord message has been sent. The user must approve this proposal first."
+  };
+}
+
+export async function createTelegramApproval(
+  env: Env,
+  userId: string,
+  agentId: string,
+  args: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  if (!env.DB) throw new Error("approval_storage_unavailable");
+  if (!env.USER_KEYS_ENCRYPTION_KEY) throw new Error("tool_storage_unavailable");
+  const credential = await env.DB.prepare(
+    "SELECT encrypted_key, iv, validation_status FROM user_integrations WHERE user_id = ? AND provider = 'telegram'"
+  ).bind(userId).first<{ encrypted_key: string; iv: string; validation_status: string }>();
+  if (!credential) throw new Error("missing_telegram_key");
+  if (credential.validation_status !== "valid") throw new Error("telegram_bot_not_validated");
+  const botToken = await decryptProviderKey(
+    credential.encrypted_key, credential.iv, userId, "telegram", env.USER_KEYS_ENCRYPTION_KEY
+  );
+  const tokenFingerprint = await fingerprint(botToken);
+
+  const chatId = typeof args.chat_id === "string" ? args.chat_id.trim() : "";
+  if (!/^(?:-?[0-9]{1,20}|@[A-Za-z0-9_]{5,32})$/.test(chatId)) {
+    throw new Error("invalid_telegram_chat_id");
+  }
+  const message = typeof args.text === "string" ? args.text.trim() : "";
+  if (!message || message.length > 4096) throw new Error("invalid_telegram_message");
+  const secretPattern = /-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|[0-9]{6,}:[A-Za-z0-9_-]{30,}/i;
+  if (secretPattern.test(message)) throw new Error("telegram_message_contains_secret");
+  const summary = (typeof args.summary === "string"
+    ? args.summary.replace(/[\\u0000-\\u001f\\u007f]/g, " ").trim().slice(0, 180)
+    : "") || "Telegram message proposal";
+
+  const id = crypto.randomUUID();
+  const now = new Date();
+  const createdAt = now.toISOString();
+  const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
+  const payload: ApprovalPayload = { chatId, text: message, tokenFingerprint };
+  const inserted = await env.DB.prepare(
+    "INSERT INTO agent_action_approvals (id, user_id, agent_id, provider, action_type, repository, summary, payload_json, status, created_at, updated_at, expires_at) " +
+    "SELECT ?, ?, ?, 'telegram', 'send_message', ?, ?, ?, 'pending', ?, ?, ? " +
+    "WHERE (SELECT COUNT(*) FROM agent_action_approvals WHERE user_id = ? AND status IN ('pending','executing')) < 20"
+  ).bind(id, userId, agentId, "Telegram chat: " + chatId, summary, JSON.stringify(payload), createdAt, createdAt, expiresAt, userId).run();
+  if ((inserted.meta?.changes ?? 0) !== 1) throw new Error("approval_queue_full");
+
+  return {
+    approvalId: id,
+    status: "pending_approval",
+    provider: "telegram",
+    chatId,
+    summary,
+    messageLength: message.length,
+    expiresAt,
+    note: "No Telegram message has been sent. The user must approve this proposal first."
+  };
+}
+
+async function sendTelegramMessage(
+  botToken: string,
+  chatId: string,
+  text: string
+): Promise<Record<string, unknown>> {
+  if (!/^\\d{6,}:[A-Za-z0-9_-]{30,}$/.test(botToken)) throw new Error("telegram_bot_token_invalid");
+  let response: Response;
+  try {
+    response = await fetch("https://api.telegram.org/bot" + botToken + "/sendMessage", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        text,
+        link_preview_options: { is_disabled: true }
+      }),
+      redirect: "error",
+      signal: AbortSignal.timeout(10000)
+    });
+  } catch {
+    throw new Error("telegram_send_outcome_unknown");
+  }
+
+  let result: Record<string, unknown>;
+  try { result = await response.json() as Record<string, unknown>; }
+  catch {
+    if (response.status === 429) throw new Error("telegram_rate_limited");
+    throw new Error("telegram_send_outcome_unknown");
+  }
+  if (response.status === 429 || result.error_code === 429) throw new Error("telegram_rate_limited");
+  if (response.status >= 500) throw new Error("telegram_send_outcome_unknown");
+  if (!response.ok || result.ok !== true) throw new Error("telegram_send_rejected");
+
+  const message = result.result as Record<string, unknown> | undefined;
+  const chat = message?.chat as Record<string, unknown> | undefined;
+  if (!message || message.message_id === undefined) throw new Error("telegram_send_outcome_unknown");
+  return {
+    provider: "telegram",
+    messageId: String(message.message_id),
+    chatId: String(chat?.id ?? chatId)
   };
 }
 
