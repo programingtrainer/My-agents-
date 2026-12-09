@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   isTransientWorkflowFailure,
   recoveryErrorCode
-} from "../src/agents/operations.ts";
+} from "../src/agents/task-recovery-policy.ts";
 
 test("classifies retryable provider and network failures", () => {
   for (const status of [408, 425, 429, 500, 502, 503, 504]) {
