@@ -240,13 +240,19 @@ async function finalizePendingCancellation(
   task: { id: string; user_id: string; status: string; updated_at: string; result: string | null; plan_json: string | null; recovery_attempt_count: number; recovery_state: string },
   nowIso: string
 ): Promise<void> {
-  await env.DB?.batch([
-    env.DB!.prepare(
-      "UPDATE agent_tasks SET cancel_state = 'cancelled', cancelled_at = COALESCE(cancelled_at, ?), cancel_reason = COALESCE(cancel_reason, 'user_requested'), updated_at = ? " +
-      "WHERE id = ? AND user_id = ? AND cancel_state = 'requested'"
-    ).bind(nowIso, nowIso, task.id, task.user_id),
-    env.DB!.prepare("DELETE FROM agent_task_context WHERE task_id = ? AND user_id = ?").bind(task.id, task.user_id)
-  ]);
+  if (task.status === "completed" || task.status === "failed") {
+    await env.DB?.prepare(
+      "UPDATE agent_tasks SET cancel_state = 'none', cancel_requested_at = NULL, cancel_reason = 'workflow_finished_before_termination', updated_at = ? WHERE id = ? AND user_id = ? AND cancel_state = 'requested'"
+    ).bind(nowIso, task.id, task.user_id).run();
+    return;
+  }
+  const updated = await env.DB!.prepare(
+    "UPDATE agent_tasks SET cancel_state = 'cancelled', cancelled_at = COALESCE(cancelled_at, ?), cancel_reason = COALESCE(cancel_reason, 'user_requested'), updated_at = ? " +
+    "WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running') AND cancel_state = 'requested'"
+  ).bind(nowIso, nowIso, task.id, task.user_id).run();
+  if ((updated.meta?.changes ?? 0) !== 1) return;
+  await env.DB!.prepare("DELETE FROM agent_task_context WHERE task_id = ? AND user_id = ?")
+    .bind(task.id, task.user_id).run();
   await recordRecoveryEvent(env, task, "task_cancelled", { reason: "user_requested" }, nowIso);
 }
 
