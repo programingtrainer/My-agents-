@@ -31,7 +31,7 @@ export type LessonCandidate = {
   created_at: string;
 };
 
-export function rankAgentMemoryRows(rows: MemoryCandidate[], prompt: string, nowMs = Date.now()) {
+export function rankAgentMemoryRows<T extends MemoryCandidate>(rows: T[], prompt: string, nowMs = Date.now()): Array<{ row: T; score: number; overlap: number }> {
   const queryTerms = terms(prompt);
   return rows.map((row) => {
     const titleTerms = terms(row.title);
