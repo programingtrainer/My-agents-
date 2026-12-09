@@ -60,6 +60,7 @@ private data class AgentGroup(val id:String,val agentCount:Int,val agents:List<P
 private data class GroupMessage(val id:String,val role:String,val agentId:String?,val content:String)
 private data class ChatMessage(val id:String,val role:String,val content:String,val provider:String?=null,val model:String?=null,val pending:Boolean=false,val failed:Boolean=false)
 private data class LocalAttachment(val uri:Uri,val name:String,val mimeType:String?)
+private data class IntegrationStatus(val credentialSaved:Boolean,val available:Boolean)
 private suspend fun readInlineTextAttachment(context:Context, attachment:LocalAttachment):String = withContext(Dispatchers.IO){
  val allowedExtensions=setOf("txt","md","markdown","csv","json","xml","html","htm","css","js","ts","py","java","kt","kts","c","h","cpp","hpp","cs","sql","yaml","yml","toml","ini","log","sh","gradle","properties")
  val extension=attachment.name.substringAfterLast('.', "").lowercase()
@@ -858,17 +859,34 @@ fun MyAgentsApp(){
 @Composable private fun Integrations(token:String,back:()->Unit){
  val scope=rememberCoroutineScope()
  var query by remember{mutableStateOf("")}
- var status by remember{mutableStateOf<Map<String,Boolean>>(emptyMap())}
+ var status by remember{mutableStateOf<Map<String,IntegrationStatus>>(emptyMap())}
  var busy by remember{mutableStateOf<String?>(null)}
  var note by remember{mutableStateOf<String?>(null)}
  suspend fun refresh(){
-  val r=ApiClient.request("GET","/v1/providers/status",token=token).optJSONObject("providers")?:JSONObject()
-  status=services.associate{it.first to r.optBoolean(it.first)}
+  val response=ApiClient.request("GET","/v1/providers/status",token=token)
+  val credentials=response.optJSONObject("credentials")?:response.optJSONObject("providers")?:JSONObject()
+  val capabilities=response.optJSONObject("capabilities")?:JSONObject()
+  val implemented=setOf("openai","gemini","groq","github","tavily")
+  status=services.associate{(id,_)->
+   val capability=capabilities.optJSONObject(id)
+   id to IntegrationStatus(
+    credentials.optBoolean(id),
+    capability?.optBoolean("available")?:implemented.contains(id)
+   )
+  }
  }
  LaunchedEffect(token){try{refresh()}catch(e:Exception){note=e.message}}
- fun save(id:String,key:String){scope.launch{busy=id;try{ApiClient.request("POST","/v1/providers/keys",JSONObject().put("provider",id).put("apiKey",key),token);refresh();note=s("تم حفظ الاتصال بشكل آمن","Connection saved securely")}catch(e:Exception){note=e.message};busy=null}}
- fun delete(id:String){scope.launch{busy=id;try{ApiClient.request("DELETE","/v1/providers/keys/$id",token=token);refresh();note=s("تم حذف الاتصال","Connection removed")}catch(e:Exception){note=e.message};busy=null}}
- val connectedCount=status.values.count{it}
+ fun save(id:String,key:String){scope.launch{busy=id;try{
+  ApiClient.request("POST","/v1/providers/keys",JSONObject().put("provider",id).put("apiKey",key),token)
+  refresh()
+  note=if(status[id]?.available==true)
+   s("تم حفظ المفتاح. التكامل متاح للوظائف المدعومة، ولم يتم التحقق من صلاحية المفتاح بعد.","Key saved. This integration is available for supported features; the credential has not been validated.")
+  else
+   s("تم حفظ المفتاح بأمان، لكن التكامل غير مفعّل بعد ولن يستخدمه الوكلاء حاليًا.","Key saved securely, but this integration is not implemented yet and agents will not use it.")
+ }catch(e:Exception){note=e.message};busy=null}}
+ fun delete(id:String){scope.launch{busy=id;try{ApiClient.request("DELETE","/v1/providers/keys/$id",token=token);refresh();note=s("تم حذف المفتاح المحفوظ","Saved key removed")}catch(e:Exception){note=e.message};busy=null}}
+ val savedCount=status.values.count{it.credentialSaved}
+ val implementedCount=status.values.count{it.available}
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
   PageHeader(s("مركز الاتصالات","INTEGRATION CENTER"),back)
   Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF10243A)),shape=RoundedCornerShape(20.dp)){
@@ -879,14 +897,14 @@ fun MyAgentsApp(){
     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
      Surface(color=Color(0xFF0B1B2B),shape=RoundedCornerShape(12.dp)){
       Column(Modifier.padding(horizontal=13.dp,vertical=9.dp)){
-       Text(connectedCount.toString(),color=green,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge)
-       Text(s("اتصال نشط","ACTIVE"),color=muted,style=MaterialTheme.typography.labelSmall)
+       Text(savedCount.toString(),color=cyan,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge)
+       Text(s("مفاتيح محفوظة","KEYS SAVED"),color=muted,style=MaterialTheme.typography.labelSmall)
       }
      }
      Surface(color=Color(0xFF0B1B2B),shape=RoundedCornerShape(12.dp)){
       Column(Modifier.padding(horizontal=13.dp,vertical=9.dp)){
-       Text(services.size.toString(),color=Color.White,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge)
-       Text(s("خدمة متاحة","AVAILABLE"),color=muted,style=MaterialTheme.typography.labelSmall)
+       Text(implementedCount.toString(),color=Color.White,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge)
+       Text(s("تكاملات مفعّلة برمجيًا","IMPLEMENTED"),color=muted,style=MaterialTheme.typography.labelSmall)
       }
      }
     }
@@ -898,24 +916,30 @@ fun MyAgentsApp(){
   }
   LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=8.dp)){
    items(services.filter{it.first.contains(query,true)||it.second.contains(query,true)}){(id,name)->
-    IntegrationCard(id,name,status[id]==true,busy==id,{save(id,it)},{delete(id)})
+    IntegrationCard(id,name,status[id]?:IntegrationStatus(false,id in setOf("openai","gemini","groq","github","tavily")),busy==id,{save(id,it)},{delete(id)})
    }
   }
  }
 }
-@Composable private fun IntegrationCard(id:String,name:String,connected:Boolean,busy:Boolean,save:(String)->Unit,delete:()->Unit){
+@Composable private fun IntegrationCard(id:String,name:String,state:IntegrationStatus,busy:Boolean,save:(String)->Unit,delete:()->Unit){
  var expanded by remember(id){mutableStateOf(false)};var secret by remember(id){mutableStateOf("")}
+ val statusText=when{
+  state.credentialSaved&&state.available->s("مفتاح محفوظ • التكامل متاح للوظائف المدعومة","Key saved • integration available for supported features")
+  state.credentialSaved&&!state.available->s("مفتاح محفوظ • التكامل غير مفعّل بعد","Key saved • integration not implemented yet")
+  state.available->s("لا يوجد مفتاح محفوظ","No key saved")
+  else->s("التكامل غير مفعّل بعد","Integration not implemented yet")
+ }
  Card(Modifier.fillMaxWidth().animateContentSize().clickable{expanded=!expanded},colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(17.dp),elevation=CardDefaults.cardElevation(defaultElevation=3.dp)){
   Column(Modifier.padding(13.dp)){
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-    Column{Text(name,color=Color.White,style=MaterialTheme.typography.titleMedium);Text(if(connected)s("متصل","Connected") else s("غير متصل","Not connected"),color=if(connected)green else muted,style=MaterialTheme.typography.bodySmall)}
+    Column{Text(name,color=Color.White,style=MaterialTheme.typography.titleMedium);Text(statusText,color=if(state.credentialSaved&&state.available)cyan else muted,style=MaterialTheme.typography.bodySmall)}
     Text(if(expanded)"−" else "+",color=cyan,fontSize=22.sp)
    }
    AnimatedVisibility(expanded){
     Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
-     OutlinedTextField(secret,{secret=it},Modifier.fillMaxWidth(),label={Text(if(connected)s("مفتاح جديد للاستبدال","New key to replace") else s("مفتاح API أو رمز وصول","API key / Access token"))},visualTransformation=PasswordVisualTransformation(),singleLine=true)
-     Button({save(secret);secret=""},Modifier.fillMaxWidth(),enabled=!busy&&secret.trim().length>=8){Text(if(connected)s("تحديث المفتاح","UPDATE KEY") else s("حفظ المفتاح","SAVE KEY"))}
-     if(connected)TextButton(delete,Modifier.fillMaxWidth(),enabled=!busy){Text(s("إزالة الاتصال","REMOVE CONNECTION"))}
+     OutlinedTextField(secret,{secret=it},Modifier.fillMaxWidth(),label={Text(if(state.credentialSaved)s("مفتاح جديد للاستبدال","New key to replace") else s("مفتاح API أو رمز وصول","API key / Access token"))},visualTransformation=PasswordVisualTransformation(),singleLine=true)
+     Button({save(secret);secret=""},Modifier.fillMaxWidth(),enabled=!busy&&secret.trim().length>=8){Text(if(state.credentialSaved)s("تحديث المفتاح","UPDATE KEY") else s("حفظ المفتاح","SAVE KEY"))}
+     if(state.credentialSaved)TextButton(delete,Modifier.fillMaxWidth(),enabled=!busy){Text(s("إزالة المفتاح المحفوظ","REMOVE SAVED KEY"))}
     }
    }
   }

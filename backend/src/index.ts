@@ -94,12 +94,21 @@ export default {
         "SELECT provider FROM user_integrations WHERE user_id = ?"
       ).bind(user.id).all<{ provider: string }>();
       const configured = new Set((rows.results || []).map((row) => row.provider));
+      const providerIds = [
+        "openai", "gemini", "groq", "github", "cloudflare", "huggingface",
+        "telegram", "discord", "slack", "notion", "supabase", "firebase",
+        "tavily", "resend"
+      ];
+      // A saved credential is not proof that an integration is implemented or
+      // that the remote service accepted the credential. Keep these states separate.
+      const available = new Set(["openai", "gemini", "groq", "github", "tavily"]);
       return json({
-        providers: Object.fromEntries([
-          "openai", "gemini", "groq", "github", "cloudflare", "huggingface",
-          "telegram", "discord", "slack", "notion", "supabase", "firebase",
-          "tavily", "resend"
-        ].map((provider) => [provider, configured.has(provider)]))
+        providers: Object.fromEntries(providerIds.map((provider) => [provider, configured.has(provider)])),
+        credentials: Object.fromEntries(providerIds.map((provider) => [provider, configured.has(provider)])),
+        capabilities: Object.fromEntries(providerIds.map((provider) => [provider, {
+          available: available.has(provider),
+          credentialSaved: configured.has(provider)
+        }]))
       });
     }
 
