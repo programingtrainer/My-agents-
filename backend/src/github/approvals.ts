@@ -15,13 +15,6 @@ type ApprovalPayload = {
   webhookFingerprint?: string;
 };
 
-async function ensureApprovalCapacity(env: Env, userId: string): Promise<void> {
-  const active = await env.DB!.prepare(
-    "SELECT COUNT(*) AS count FROM agent_action_approvals WHERE user_id = ? AND status IN ('pending','executing')"
-  ).bind(userId).first<{ count: number }>();
-  if ((active?.count || 0) >= 20) throw new Error("approval_queue_full");
-}
-
 async function fingerprint(value: string): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
   return Array.from(digest).map((byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -34,7 +27,6 @@ export async function createGitHubApproval(
   args: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
   if (!env.DB) throw new Error("approval_storage_unavailable");
-  await ensureApprovalCapacity(env, userId);
   const githubCredential = await env.DB.prepare(
     "SELECT 1 AS configured FROM user_integrations WHERE user_id = ? AND provider = 'github'"
   ).bind(userId).first<{ configured: number }>();
@@ -68,9 +60,12 @@ export async function createGitHubApproval(
   const createdAt = now.toISOString();
   const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
   const payload: ApprovalPayload = { commitMessage, files };
-  await env.DB.prepare(
-    "INSERT INTO agent_action_approvals (id, user_id, agent_id, provider, action_type, repository, summary, payload_json, status, created_at, updated_at, expires_at) VALUES (?, ?, ?, 'github', 'commit_files', ?, ?, ?, 'pending', ?, ?, ?)"
-  ).bind(id, userId, agentId, repository, summary, JSON.stringify(payload), createdAt, createdAt, expiresAt).run();
+  const inserted = await env.DB.prepare(
+    "INSERT INTO agent_action_approvals (id, user_id, agent_id, provider, action_type, repository, summary, payload_json, status, created_at, updated_at, expires_at) " +
+    "SELECT ?, ?, ?, 'github', 'commit_files', ?, ?, ?, 'pending', ?, ?, ? " +
+    "WHERE (SELECT COUNT(*) FROM agent_action_approvals WHERE user_id = ? AND status IN ('pending','executing')) < 20"
+  ).bind(id, userId, agentId, repository, summary, JSON.stringify(payload), createdAt, createdAt, expiresAt, userId).run();
+  if ((inserted.meta?.changes ?? 0) !== 1) throw new Error("approval_queue_full");
 
   return {
     approvalId: id,
@@ -115,9 +110,12 @@ export async function createDiscordApproval(
   const createdAt = now.toISOString();
   const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
   const payload: ApprovalPayload = { content: message, webhookFingerprint };
-  await env.DB.prepare(
-    "INSERT INTO agent_action_approvals (id, user_id, agent_id, provider, action_type, repository, summary, payload_json, status, created_at, updated_at, expires_at) VALUES (?, ?, ?, 'discord', 'send_message', 'Discord webhook', ?, ?, 'pending', ?, ?, ?)"
-  ).bind(id, userId, agentId, summary || "Discord message proposal", JSON.stringify(payload), createdAt, createdAt, expiresAt).run();
+  const inserted = await env.DB.prepare(
+    "INSERT INTO agent_action_approvals (id, user_id, agent_id, provider, action_type, repository, summary, payload_json, status, created_at, updated_at, expires_at) " +
+    "SELECT ?, ?, ?, 'discord', 'send_message', 'Discord webhook', ?, ?, 'pending', ?, ?, ? " +
+    "WHERE (SELECT COUNT(*) FROM agent_action_approvals WHERE user_id = ? AND status IN ('pending','executing')) < 20"
+  ).bind(id, userId, agentId, summary || "Discord message proposal", JSON.stringify(payload), createdAt, createdAt, expiresAt, userId).run();
+  if ((inserted.meta?.changes ?? 0) !== 1) throw new Error("approval_queue_full");
 
   return {
     approvalId: id,
