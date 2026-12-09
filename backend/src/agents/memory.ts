@@ -153,7 +153,7 @@ export async function handleAgentMemory(request: Request, env: Env, pathname: st
     const groupId = url.searchParams.get("groupId") || "";
     if (agentId && !getAgent(agentId)) return json({ error: "Unknown agent" }, 404);
     if (groupId && !AGENTS.some((agent) => agent.group === groupId)) return json({ error: "Unknown group" }, 404);
-    let query = "SELECT id, scope_type AS scopeType, scope_id AS scopeId, lesson, sentiment, tags, confidence, created_at AS createdAt, source_task_id AS sourceTaskId FROM agent_lessons WHERE user_id = ? AND scope_type = 'user'";
+    let query = "SELECT id, scope_type AS scopeType, scope_id AS scopeId, lesson, sentiment, tags, confidence, created_at AS createdAt, source_task_id AS sourceTaskId FROM agent_lessons WHERE user_id = ?";
     const params: string[] = [user.id];
     if (agentId && groupId) {
       query = "SELECT id, scope_type AS scopeType, scope_id AS scopeId, lesson, sentiment, tags, confidence, created_at AS createdAt, source_task_id AS sourceTaskId FROM agent_lessons WHERE user_id = ? AND (scope_type = 'user' OR (scope_type = 'agent' AND scope_id = ?) OR (scope_type = 'group' AND scope_id = ?))";
