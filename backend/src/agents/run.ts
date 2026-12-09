@@ -41,6 +41,10 @@ async function recordToolRun(
   } else if (result && toolName === "web_search") {
     resultSummary = "sources=" + (Array.isArray(result.sources) ? result.sources.length : 0)
       + "; answer=" + String(typeof result.answer === "string" && result.answer.length > 0);
+  } else if (result && toolName === "operations_read") {
+    resultSummary = "reports=" + (Array.isArray(result.reports) ? result.reports.length : 0)
+      + "; events=" + (Array.isArray(result.recentEvents) ? result.recentEvents.length : 0)
+      + "; task_statuses=" + Object.keys((result.taskCounts || {}) as Record<string, unknown>).length;
   }
   try {
     await env.DB.prepare(
