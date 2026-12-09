@@ -150,6 +150,14 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
             let row = await this.env.DB?.prepare(
               "SELECT id, status, result FROM agent_task_steps WHERE task_id = ? AND user_id = ? AND sequence_no = ?"
             ).bind(taskId, userId, item.sequence).first<{ id: string; status: string; result: string | null }>();
+            // Refresh the parent task's progress timestamp whenever a specialist
+            // starts or resumes. The operations monitor uses this timestamp to
+            // distinguish genuine inactivity from a long-running active Workflow.
+            const startedAt = new Date().toISOString();
+            await this.env.DB?.prepare(
+              "UPDATE agent_tasks SET updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('planning','running')"
+            ).bind(startedAt, taskId, userId).run();
+
             if (!row) {
               const id = crypto.randomUUID();
               const now = new Date().toISOString();
@@ -182,12 +190,19 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
                 throw new Error(message);
               }
               const result = data.result;
+              const completedAt = new Date().toISOString();
               await this.env.DB?.prepare(
                 "UPDATE agent_task_steps SET status = 'completed', result = ?, error = NULL, updated_at = ? WHERE id = ? AND user_id = ?"
-              ).bind(result, new Date().toISOString(), row.id, userId).run();
+              ).bind(result, completedAt, row.id, userId).run();
+              await this.env.DB?.prepare(
+                "UPDATE agent_tasks SET updated_at = ? WHERE id = ? AND user_id = ? AND status = 'running'"
+              ).bind(completedAt, taskId, userId).run();
               return { agentId: agent.id, agentName: agent.name, objective: item.objective, result };
             } catch (error) {
               const message = error instanceof Error ? error.message : "agent_execution_failed";
+              await this.env.DB?.prepare(
+                "UPDATE agent_tasks SET updated_at = ? WHERE id = ? AND user_id = ? AND status = 'running'"
+              ).bind(new Date().toISOString(), taskId, userId).run();
               if (ctx.attempt >= 2 || error instanceof NonRetryableError) {
                 await this.env.DB?.prepare(
                   "UPDATE agent_task_steps SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND user_id = ?"
