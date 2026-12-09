@@ -1016,9 +1016,11 @@ fun MyAgentsApp(){
  fun validate(id:String){scope.launch{busy=id;try{
   val result=ApiClient.request("POST","/v1/providers/validate/$id",JSONObject(),token)
   refresh()
-  note=if(result.optString("validation")=="valid")
-   s("تم قبول المفتاح من مزوّد الخدمة. هذا لا يضمن كل الصلاحيات الاختيارية.","Provider accepted the credential. This does not verify every optional permission.")
-  else s("نتيجة التحقق: "+result.optString("validation"),"Validation result: "+result.optString("validation"))
+  note=if(result.optString("validation")=="valid"){
+   if(id=="telegram")
+    s("تم التحقق من هوية البوت. الإرسال يعتمد أيضًا على صلاحية البوت في المحادثة المستهدفة.","Bot identity verified. Sending also depends on the bot's access to the target chat.")
+   else s("تم قبول بيانات الاتصال من مزوّد الخدمة.","The provider accepted the connection credential.")
+  }else s("نتيجة التحقق: "+result.optString("validation"),"Validation result: "+result.optString("validation"))
  }catch(e:Exception){try{refresh()}catch(_:Exception){};note=e.message?:s("تعذر التحقق من المفتاح","Could not validate credential")};busy=null}}
  val savedCount=status.values.count{it.credentialSaved}
  val implementedCount=status.values.count{it.available}
