@@ -398,7 +398,9 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
     if (message === "missing_github_key") return json({ error: "missing_tool_key", tool: "github_read", provider: "github", message: "Connect GitHub in API Center to enable read-only repository access." }, 409);
     if (message === "missing_discord_key") return json({ error: "missing_tool_key", tool: "discord_propose_message", provider: "discord", message: "Save and validate a Discord webhook URL in API Center before drafting messages." }, 409);
     if (message === "discord_webhook_not_validated") return json({ error: "discord_webhook_not_validated", message: "Validate your Discord webhook in API Center before proposing a message." }, 409);
-    if (message === "invalid_discord_message") return json({ error: "invalid_tool_arguments", details: message }, 400);
+    if (message === "invalid_discord_message" || message === "discord_message_contains_secret") {
+      return json({ error: "invalid_tool_arguments", details: message }, 400);
+    }
     if (message === "tool_storage_unavailable" || message === "approval_storage_unavailable") return json({ error: "tool_storage_unavailable" }, 503);
     if (
       message === "invalid_web_search_query" || message === "invalid_github_arguments" ||
