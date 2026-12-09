@@ -167,9 +167,9 @@ export async function createTelegramApproval(
   const payload: ApprovalPayload = { chatId, text: message, tokenFingerprint };
   const inserted = await env.DB.prepare(
     "INSERT INTO agent_action_approvals (id, user_id, agent_id, provider, action_type, repository, summary, payload_json, status, created_at, updated_at, expires_at) " +
-    "SELECT ?, ?, ?, 'telegram', 'send_message', ?, ?, ?, 'pending', ?, ?, ? " +
+    "SELECT ?, ?, ?, 'telegram', 'send_message', 'Telegram', ?, ?, 'pending', ?, ?, ? " +
     "WHERE (SELECT COUNT(*) FROM agent_action_approvals WHERE user_id = ? AND status IN ('pending','executing')) < 20"
-  ).bind(id, userId, agentId, "Telegram chat: " + chatId, summary, JSON.stringify(payload), createdAt, createdAt, expiresAt, userId).run();
+  ).bind(id, userId, agentId, summary, JSON.stringify(payload), createdAt, createdAt, expiresAt, userId).run();
   if ((inserted.meta?.changes ?? 0) !== 1) throw new Error("approval_queue_full");
 
   return {
