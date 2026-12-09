@@ -3,6 +3,7 @@ import { requireUser } from "../auth/routes";
 import { decryptProviderKey } from "../security/provider-keys";
 import { commitApprovedGitHubFiles, validateFiles } from "./repositories";
 import { parseDiscordWebhookUrl, validateDiscordMessage } from "../security/discord-webhook";
+import { isTelegramBotToken, isTelegramChatId, validateTelegramMessage } from "../security/telegram-bot";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
   status,
@@ -149,13 +150,10 @@ export async function createTelegramApproval(
   const tokenFingerprint = await fingerprint(botToken);
 
   const chatId = typeof args.chat_id === "string" ? args.chat_id.trim() : "";
-  if (!/^(?:-?[0-9]{1,20}|@[A-Za-z0-9_]{5,32})$/.test(chatId)) {
-    throw new Error("invalid_telegram_chat_id");
-  }
-  const message = typeof args.text === "string" ? args.text.trim() : "";
-  if (!message || message.length > 4096) throw new Error("invalid_telegram_message");
-  const secretPattern = /-----BEGIN [A-Z ]*PRIVATE KEY-----|sk-[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{20,}|gh[pousr]_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{16,}|[0-9]{6,}:[A-Za-z0-9_-]{30,}|https:\/\/discord(?:app)?\.com\/api\/webhooks\/[0-9]+\//i;
-  if (secretPattern.test(message)) throw new Error("telegram_message_contains_secret");
+  if (!isTelegramChatId(chatId)) throw new Error("invalid_telegram_chat_id");
+  const messageValidation = validateTelegramMessage(args.text);
+  if (!messageValidation.ok) throw new Error(messageValidation.error);
+  const message = messageValidation.text;
   const summary = (typeof args.summary === "string"
     ? args.summary.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 180)
     : "") || "Telegram message proposal";
@@ -392,9 +390,8 @@ export async function handleGitHubApprovals(
       throw new Error("invalid_discord_payload");
     }
     if (approval.provider === "telegram" && (
-      typeof payload.text !== "string" || !payload.text.trim() || payload.text.length > 4096 ||
-      typeof payload.chatId !== "string" ||
-      !/^(?:-?[0-9]{1,20}|@[A-Za-z0-9_]{5,32})$/.test(payload.chatId) ||
+      !validateTelegramMessage(payload.text).ok ||
+      !isTelegramChatId(payload.chatId) ||
       typeof payload.tokenFingerprint !== "string"
     )) {
       throw new Error("invalid_telegram_payload");
