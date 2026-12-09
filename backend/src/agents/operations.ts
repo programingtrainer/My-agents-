@@ -120,7 +120,7 @@ async function recoverErroredTask(
 
   const claimed = await env.DB!.prepare(
     "UPDATE agent_tasks SET status = ?, recovery_state = 'recovering', recovery_attempt_count = recovery_attempt_count + 1, recovery_last_at = ?, recovery_last_error = NULL, updated_at = ? " +
-    "WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running','failed') " +
+    "WHERE id = ? AND user_id = ? AND status IN ('queued','planning','running','failed') AND cancel_state = 'none' " +
     "AND recovery_attempt_count < ? AND (recovery_state IN ('idle','restarted') OR (recovery_state = 'recovering' AND recovery_last_at < ?)) AND updated_at = ?"
   ).bind(
     point.taskStatus,
@@ -242,13 +242,9 @@ async function finalizePendingCancellation(
 ): Promise<void> {
   await env.DB?.batch([
     env.DB!.prepare(
-      "UPDATE agent_tasks SET status = 'cancelled', cancelled_at = COALESCE(cancelled_at, ?), cancel_reason = COALESCE(cancel_reason, 'user_requested'), updated_at = ? " +
-      "WHERE id = ? AND user_id = ? AND status = 'cancelling'"
+      "UPDATE agent_tasks SET cancel_state = 'cancelled', cancelled_at = COALESCE(cancelled_at, ?), cancel_reason = COALESCE(cancel_reason, 'user_requested'), updated_at = ? " +
+      "WHERE id = ? AND user_id = ? AND cancel_state = 'requested'"
     ).bind(nowIso, nowIso, task.id, task.user_id),
-    env.DB!.prepare(
-      "UPDATE agent_task_steps SET status = 'cancelled', error = 'task_cancelled_by_user', updated_at = ? " +
-      "WHERE task_id = ? AND user_id = ? AND status IN ('pending','running')"
-    ).bind(nowIso, task.id, task.user_id),
     env.DB!.prepare("DELETE FROM agent_task_context WHERE task_id = ? AND user_id = ?").bind(task.id, task.user_id)
   ]);
   await recordRecoveryEvent(env, task, "task_cancelled", { reason: "user_requested" }, nowIso);
@@ -262,7 +258,7 @@ async function reconcileCancellationRace(
 ): Promise<void> {
   const status = workflowStatus === "complete" && task.result ? "completed" : "failed";
   await env.DB?.prepare(
-    "UPDATE agent_tasks SET status = ?, cancel_requested_at = NULL, cancel_reason = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'cancelling'"
+    "UPDATE agent_tasks SET status = ?, cancel_state = 'none', cancel_requested_at = NULL, cancel_reason = ?, updated_at = ? WHERE id = ? AND user_id = ? AND cancel_state = 'requested'"
   ).bind(status, "workflow_" + workflowStatus + "_before_termination", nowIso, task.id, task.user_id).run();
   if (status === "failed") {
     await env.DB?.prepare(
@@ -316,7 +312,7 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
 
   const pendingCancellations = await env.DB.prepare(
     "SELECT id, user_id, status, updated_at, result, plan_json, recovery_attempt_count, recovery_state, cancel_requested_at FROM agent_tasks " +
-    "WHERE status = 'cancelling' AND cancel_requested_at IS NOT NULL ORDER BY cancel_requested_at LIMIT 100"
+    "WHERE cancel_state = 'requested' AND cancel_requested_at IS NOT NULL ORDER BY cancel_requested_at LIMIT 100"
   ).all<StaleTask & { cancel_requested_at: string }>();
 
   for (const task of pendingCancellations.results || []) {
@@ -461,7 +457,7 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
       env.DB.prepare(
         "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed, " +
         "SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed, " +
-        "SUM(CASE WHEN status IN ('queued','planning','running','cancelling') THEN 1 ELSE 0 END) AS active " +
+        "SUM(CASE WHEN status IN ('queued','planning','running') AND cancel_state != 'cancelled' THEN 1 ELSE 0 END) AS active " +
         "FROM agent_tasks WHERE user_id = ? AND updated_at >= ? AND updated_at < ?"
       ).bind(row.user_id, periodStart, periodEnd).first<Record<string, number | null>>(),
       env.DB.prepare(
