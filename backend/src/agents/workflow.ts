@@ -246,14 +246,14 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
               ).bind(id, taskId, userId, item.sequence, parallelGroup, item.agentId, item.objective, JSON.stringify(dependency?.dependsOn || []), now, now).run();
               row = { id, status: "pending", result: null, depends_on_json: JSON.stringify(dependency?.dependsOn || []) };
             }
-            if (row.status === "cancelled") throw new NonRetryableError("task_cancelled");
             if (row.status === "completed" && row.result) {
               return { agentId: agent.id, agentName: agent.name, objective: item.objective, result: row.result };
             }
             await assertDependenciesComplete(this.env, taskId, userId, row.depends_on_json || "[]");
             const stepStartedAt = new Date().toISOString();
             const updatedStep = await this.env.DB?.prepare(
-              "UPDATE agent_task_steps SET status = 'running', attempt_count = ?, error = NULL, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('pending','failed','running')"
+              "UPDATE agent_task_steps SET status = 'running', attempt_count = ?, error = NULL, updated_at = ? WHERE id = ? AND user_id = ? AND status IN ('pending','failed','running') " +
+              "AND EXISTS (SELECT 1 FROM agent_tasks t WHERE t.id = agent_task_steps.task_id AND t.user_id = agent_task_steps.user_id AND t.cancel_state = 'none')"
             ).bind(ctx.attempt, stepStartedAt, row.id, userId).run();
             if ((updatedStep?.meta?.changes ?? 0) !== 1) throw new NonRetryableError("task_step_state_conflict");
             await assertTaskNotCancelled(this.env, taskId, userId);
@@ -282,7 +282,8 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
               await assertTaskNotCancelled(this.env, taskId, userId);
               const completedAt = new Date().toISOString();
               const completedStep = await this.env.DB?.prepare(
-                "UPDATE agent_task_steps SET status = 'completed', result = ?, error = NULL, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'running'"
+                "UPDATE agent_task_steps SET status = 'completed', result = ?, error = NULL, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'running' " +
+                "AND EXISTS (SELECT 1 FROM agent_tasks t WHERE t.id = agent_task_steps.task_id AND t.user_id = agent_task_steps.user_id AND t.cancel_state = 'none')"
               ).bind(result, completedAt, row.id, userId).run();
               if ((completedStep?.meta?.changes ?? 0) !== 1) throw new NonRetryableError("task_cancelled");
               await this.env.DB?.prepare(
@@ -297,7 +298,8 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
               ).bind(new Date().toISOString(), taskId, userId).run();
               if (ctx.attempt >= 2 || error instanceof NonRetryableError) {
                 await this.env.DB?.prepare(
-                  "UPDATE agent_task_steps SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'running'"
+                  "UPDATE agent_task_steps SET status = 'failed', error = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'running' " +
+                  "AND EXISTS (SELECT 1 FROM agent_tasks t WHERE t.id = agent_task_steps.task_id AND t.user_id = agent_task_steps.user_id AND t.cancel_state = 'none')"
                 ).bind(message.slice(0, 500), new Date().toISOString(), row.id, userId).run();
               }
               throw error;
