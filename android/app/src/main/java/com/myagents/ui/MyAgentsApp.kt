@@ -885,6 +885,10 @@ fun MyAgentsApp(){
    s("تم حفظ المفتاح بأمان، لكن التكامل غير مفعّل بعد ولن يستخدمه الوكلاء حاليًا.","Key saved securely, but this integration is not implemented yet and agents will not use it.")
  }catch(e:Exception){note=e.message};busy=null}}
  fun delete(id:String){scope.launch{busy=id;try{ApiClient.request("DELETE","/v1/providers/keys/$id",token=token);refresh();note=s("تم حذف المفتاح المحفوظ","Saved key removed")}catch(e:Exception){note=e.message};busy=null}}
+ fun validate(id:String){scope.launch{busy=id;try{
+  val result=ApiClient.request("POST","/v1/providers/validate/$id",JSONObject(),token)
+  note=s("تم قبول المفتاح من مزوّد الخدمة. هذا لا يضمن كل الصلاحيات الاختيارية.","Provider accepted the credential. This does not verify every optional permission.")
+ }catch(e:Exception){note=e.message?:s("تعذر التحقق من المفتاح","Could not validate credential")};busy=null}}
  val savedCount=status.values.count{it.credentialSaved}
  val implementedCount=status.values.count{it.available}
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -916,12 +920,12 @@ fun MyAgentsApp(){
   }
   LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=8.dp)){
    items(services.filter{it.first.contains(query,true)||it.second.contains(query,true)}){(id,name)->
-    IntegrationCard(id,name,status[id]?:IntegrationStatus(false,id in setOf("openai","gemini","groq","github","tavily")),busy==id,{save(id,it)},{delete(id)})
+    IntegrationCard(id,name,status[id]?:IntegrationStatus(false,id in setOf("openai","gemini","groq","github","tavily")),busy==id,{save(id,it)},{delete(id)},{validate(id)})
    }
   }
  }
 }
-@Composable private fun IntegrationCard(id:String,name:String,state:IntegrationStatus,busy:Boolean,save:(String)->Unit,delete:()->Unit){
+@Composable private fun IntegrationCard(id:String,name:String,state:IntegrationStatus,busy:Boolean,save:(String)->Unit,delete:()->Unit,validate:()->Unit){
  var expanded by remember(id){mutableStateOf(false)};var secret by remember(id){mutableStateOf("")}
  val statusText=when{
   state.credentialSaved&&state.available->s("مفتاح محفوظ • التكامل متاح للوظائف المدعومة","Key saved • integration available for supported features")
@@ -939,6 +943,9 @@ fun MyAgentsApp(){
     Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
      OutlinedTextField(secret,{secret=it},Modifier.fillMaxWidth(),label={Text(if(state.credentialSaved)s("مفتاح جديد للاستبدال","New key to replace") else s("مفتاح API أو رمز وصول","API key / Access token"))},visualTransformation=PasswordVisualTransformation(),singleLine=true)
      Button({save(secret);secret=""},Modifier.fillMaxWidth(),enabled=!busy&&secret.trim().length>=8){Text(if(state.credentialSaved)s("تحديث المفتاح","UPDATE KEY") else s("حفظ المفتاح","SAVE KEY"))}
+     if(state.credentialSaved&&state.available&&id in setOf("openai","gemini","groq","github")) {
+      OutlinedButton(validate,Modifier.fillMaxWidth(),enabled=!busy){Text(s("التحقق من صلاحية المفتاح","VALIDATE CREDENTIAL"))}
+     }
      if(state.credentialSaved)TextButton(delete,Modifier.fillMaxWidth(),enabled=!busy){Text(s("إزالة المفتاح المحفوظ","REMOVE SAVED KEY"))}
     }
    }
