@@ -312,6 +312,30 @@ export async function handleGitHubApprovals(
   const staleExecution = approval.status === "executing"
     && Number.isFinite(Date.parse(approval.updated_at))
     && Date.now() - Date.parse(approval.updated_at) > 5 * 60 * 1000;
+
+  // A stale Discord send has an unknowable delivery outcome. Unlike GitHub's
+  // idempotent proposal branch, retrying a webhook POST could publish a duplicate.
+  // Close it as unknown instead of reclaiming the execution lease.
+  if (approval.provider === "discord" && staleExecution) {
+    const markedUnknown = await env.DB.prepare(
+      "UPDATE agent_action_approvals SET status = 'unknown', result_json = ?, updated_at = ? WHERE id = ? AND user_id = ? AND status = 'executing' AND updated_at = ?"
+    ).bind(
+      JSON.stringify({ error: "discord_send_outcome_unknown" }),
+      now,
+      approval.id,
+      user.id,
+      approval.updated_at
+    ).run();
+    if ((markedUnknown.meta?.changes ?? 0) !== 1) {
+      return json({ error: "Approval state changed; refresh before continuing" }, 409);
+    }
+    return json({
+      error: "discord_send_outcome_unknown",
+      status: "unknown",
+      message: "The previous send may already have reached Discord. Check the channel manually; this request will not be resent."
+    }, 409);
+  }
+
   if (approval.status === "executing" && !staleExecution) {
     return json({ error: "Approval is already being processed", status: approval.status }, 409);
   }
