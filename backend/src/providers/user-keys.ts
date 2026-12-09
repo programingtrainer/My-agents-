@@ -64,8 +64,8 @@ export async function handleUserProviderKeys(
           "user-agent": "MY-AGENTS-Credential-Validator"
         };
       } else {
-        endpoint = "https://generativelanguage.googleapis.com/v1beta/models?key=" + encodeURIComponent(key);
-        headers = {};
+        endpoint = "https://generativelanguage.googleapis.com/v1beta/models";
+        headers = { "x-goog-api-key": key };
       }
 
       const response = await fetch(endpoint, {
