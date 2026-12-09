@@ -28,3 +28,5 @@ jobs:
         run: npm install
       - name: TypeScript typecheck
         run: npm run typecheck
+      - name: Backend unit tests
+        run: npm test
