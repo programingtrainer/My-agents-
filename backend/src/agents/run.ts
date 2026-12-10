@@ -502,7 +502,7 @@ function isExplicitExecutionRequest(prompt: string): boolean {
   const request = extractLatestUserRequest(prompt);
   const normalized = request.toLowerCase().trim();
   if (!normalized || /^(how|what|why|where|when|who|can you explain|could you explain|explain|tell me about|ازاي|إزاي|كيف|ما هو|ما هي|اشرح|يعني ايه|يعني إيه|عاوزك تشرح|عايزك تشرح|عاوزك توضح|عايزك توضح|اعمل ايه|أعمل إيه|ممكن اعمل ايه|ممكن أعمل إيه)/i.test(normalized)) return false;
-  return /\b(build|implement|fix|debug|develop|create|write|update|refactor|test|review this (code|repo|repository)|analyze this (repo|repository)|make me|prepare)\b|\b(i need you to|please build|please fix|please create|can you build|can you create|can you fix)\b|(?:عاوزك|عايزك|محتاجك)\s*(?:تنفذ|تعمل|تصلح|تظبط|تبني|تنشئ|تطور|تكتب|تجهز|تراجع|تحلل|تختبر)|نفذ|اعمل|صلح|ظبط|ابني|ابنِ|انشئ|أنشئ|طور|اكتبلي|اعمللي|جهزلي|راجعلي|حلللي|اختبرلي/i.test(request);
+  return /\b(build|implement|fix|debug|develop|create|write|update|refactor|test|review this (code|repo|repository)|analyze this (repo|repository)|inspect this (code|repo|repository)|audit this (code|repo|repository)|make me|prepare)\b|\b(i need you to|please build|please fix|please create|can you build|can you create|can you fix|could you build|could you create|could you inspect)\b|(?:عاوزك|عايزك|محتاجك)\s*(?:تنفذ|تعمل|تصلح|تظبط|تبني|تنشئ|تطور|تكتب|تجهز|تراجع|تحلل|تختبر)|نفذ|اعمل|صلح|ظبط|ابني|ابنِ|انشئ|أنشئ|طور|اكتبلي|اعمللي|جهزلي|راجعلي|راجع|حلللي|حلل|افحص|اختبرلي|ابحث/i.test(request);
 }
 
 function detectLeadershipRecipient(prompt: string, senderId: string): "chief_sayed" | "secretary_sarah" | null {
