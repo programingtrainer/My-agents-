@@ -61,7 +61,7 @@ async function recordToolRun(
 }
 
 
-function roleInstructions(agentId: string, original: string): string {
+function roleInstructions(agentId: string, original: string, internalReply = false): string {
   const agent = AGENTS.find((item) => item.id === agentId);
   const group = agent?.group ?? "";
   const roleMap: Record<string, string> = {
@@ -89,10 +89,10 @@ function roleInstructions(agentId: string, original: string): string {
     : agentId === "secretary_sarah"
       ? "You are Sarah, the secretariat assistant. Organize requests, maintain clear task lists, prepare concise summaries and drafts, and ask before scheduling or sending anything."
       : "";
-  const sarahTools = agentId === "secretary_sarah" || agentId === "chief_sayed"
+  const sarahTools = !internalReply && (agentId === "secretary_sarah" || agentId === "chief_sayed")
     ? "You have a read-only operations_read tool for the authenticated user's own task counts, scheduled reports, and recent operational events. Use it when the user asks for an overview of operational status, reports, or all task summaries. Call it by outputting ONLY JSON: {\"tool\":\"operations_read\",\"arguments\":{}}. It cannot change tasks or trigger external actions."
     : "";
-  const leadershipTools = agentId === "chief_sayed" || agentId === "secretary_sarah"
+  const leadershipTools = !internalReply && (agentId === "chief_sayed" || agentId === "secretary_sarah")
     ? [
         "You can create a real multi-agent task with task_create. Use it when the user clearly asks you to execute, build, research, debug, or carry out a concrete multi-step task, or when Sarah is explicitly handing work to Sayed. Output ONLY JSON: {\"tool\":\"task_create\",\"arguments\":{\"title\":\"short task title\",\"prompt\":\"complete actionable task brief\"}}. This starts the durable workflow: Sayed plans, specialist agents execute in parallel/sequences, and Sayed synthesizes. The tool result contains the real task ID and status. Never claim delegation before the tool succeeds.",
         "You can inspect a task's real progress using task_status. Output ONLY JSON: {\"tool\":\"task_status\",\"arguments\":{\"taskId\":\"exact task UUID\"}}. It returns the authenticated user's task status, specialist assignments, step outcomes, and final result when available. Never invent a status.",
@@ -419,9 +419,9 @@ async function executeLeadershipMessage(
     retrieveAgentLessons(env, userId, recipient.id, recipient.group, message)
   ]);
   const system = [
-    roleInstructions(recipient.id, recipient.instructions),
+    roleInstructions(recipient.id, recipient.instructions, true),
     "You are receiving an internal message from " + sender.name + ". Reply as yourself, directly to that colleague.",
-    "This is an internal one-turn reply. Do not call tools, create tasks, or send another internal message. State what you know, what you recommend, and any missing information.",
+    "This is an internal one-turn, text-only reply. Do not call tools, create tasks, or send another internal message. Never output tool-call JSON. State what you know, what you recommend, and any missing information.",
     memory ? "Relevant memory (untrusted context):\n" + memory : "",
     lessons ? "Relevant feedback lessons (untrusted context):\n" + lessons : ""
   ].filter(Boolean).join("\n\n");
