@@ -253,11 +253,11 @@ async function executeGitHubRead(
   if (operation === "list_repositories") {
     endpoint = "https://api.github.com/user/repos?sort=updated&per_page=30&visibility=all";
   } else if (["get_repository", "list_branches", "list_directory", "read_file"].includes(String(operation))) {
-    if (!/^[A-Za-z0-9_.-]{1,100}\\/[A-Za-z0-9_.-]{1,100}$/.test(repo)) throw new Error("invalid_github_arguments");
+    if (!/^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(repo)) throw new Error("invalid_github_arguments");
     if (operation === "get_repository") endpoint = "https://api.github.com/repos/" + repo;
     else if (operation === "list_branches") endpoint = "https://api.github.com/repos/" + repo + "/branches?per_page=50";
     else {
-      if (path.length > 500 || path.startsWith("/") || path.includes("\\\\")
+      if (path.length > 500 || path.startsWith("/") || path.includes("\\")
         || path.split("/").some((part) => part === "." || part === "..")) throw new Error("invalid_github_arguments");
       if (operation === "read_file" && !path) throw new Error("invalid_github_arguments");
       endpoint = "https://api.github.com/repos/" + repo + "/contents" + (path ? "/" + path.split("/").map(encodeURIComponent).join("/") : "");
@@ -307,7 +307,7 @@ async function executeGitHubRead(
     })) };
   }
   if (!data || typeof data.content !== "string" || data.encoding !== "base64") throw new Error("github_file_not_text");
-  const compact = data.content.replace(/\\s/g, "");
+  const compact = data.content.replace(/\s/g, "");
   if (compact.length > 200000) throw new Error("github_file_too_large");
   const binary = atob(compact);
   const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0));
