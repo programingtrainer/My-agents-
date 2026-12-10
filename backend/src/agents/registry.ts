@@ -146,7 +146,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Release Builder. Assist only with the construction function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": [],
+    "allowedTools": ["github_read", "github_propose_changes", "github_create_repository"],
     "requiresApproval": true,
     "enabled": true
   },
