@@ -5,6 +5,7 @@ import { parseDiscordWebhookUrl } from "../security/discord-webhook";
 import { isTelegramBotToken } from "../security/telegram-bot";
 import { isSlackBotToken } from "../security/slack";
 import { classifyProviderValidationFailure } from "./provider-validation";
+import { fetchProviderValidationResponse } from "./provider-fetch";
 
 const providers = new Set<ProviderId>([
   "openai", "gemini", "groq", "github", "cloudflare", "huggingface",
@@ -105,10 +106,9 @@ export async function handleUserProviderKeys(
       }
 
       validationPhase = "provider_request";
-      const response = await fetch(endpoint, {
+      const response = await fetchProviderValidationResponse(endpoint, {
         method: provider === "slack" ? "POST" : "GET",
         headers,
-        redirect: "error",
         signal: AbortSignal.timeout(8000)
       });
       if (provider === "slack") {
@@ -199,11 +199,24 @@ export async function handleUserProviderKeys(
       await persistValidation("unavailable");
       const failure = classifyProviderValidationFailure(error, validationPhase);
       // Never log or return the credential, request headers, or provider response body.
+      const errorMessage = error instanceof Error ? error.message : "UnknownError";
+      const safeErrorMessage = errorMessage
+        .replace(/https?:\/\/[^\s]+/gi, "[url]")
+        .replace(/(?:Bearer\s+|x-goog-api-key\s*[:=]\s*)[^\s,]+/gi, "[redacted]")
+        .slice(0, 160);
+      const errorCause = error instanceof Error && "cause" in error
+        ? (error as Error & { cause?: unknown }).cause
+        : undefined;
+      const errorCauseCode = errorCause && typeof errorCause === "object" && "code" in errorCause
+        ? String((errorCause as { code?: unknown }).code).slice(0, 80)
+        : undefined;
       console.warn("Provider credential validation failed", {
         provider,
         phase: validationPhase,
         code: failure.code,
-        errorName: error instanceof Error ? error.name : "UnknownError"
+        errorName: error instanceof Error ? error.name : "UnknownError",
+        errorMessage: safeErrorMessage,
+        errorCauseCode
       });
       return json({
         ok: false,
