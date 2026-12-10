@@ -6,12 +6,14 @@ on:
     branches: [main]
     paths:
       - "android/**"
+      - "backend/**"
       - "*.gradle.kts"
       - "gradle.properties"
       - ".github/workflows/android-apk.yml"
   pull_request:
     paths:
       - "android/**"
+      - "backend/**"
       - "*.gradle.kts"
       - "gradle.properties"
       - ".github/workflows/android-apk.yml"
