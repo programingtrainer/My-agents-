@@ -29,7 +29,9 @@ async function resolveUserBrain(env: Env, userId: string, agentId: string): Prom
   const globalPreference = preferences.results?.find((row) => row.agent_id === "*");
   const preferredAgent = agentPreference?.provider;
   const preferredGlobal = globalPreference?.provider;
-  const preferredModel = [agentPreference?.model, globalPreference?.model].find(isAllowedOpenAIModel) || "gpt-6-luna";
+  const preferredModel = (agentPreference?.provider === "openai" && isAllowedOpenAIModel(agentPreference.model) ? agentPreference.model : undefined)
+    || (globalPreference?.provider === "openai" && isAllowedOpenAIModel(globalPreference.model) ? globalPreference.model : undefined)
+    || "gpt-6-luna";
   const saved = new Map((credentials.results || []).map((row) => [row.provider, row]));
   const order = [...new Set([preferredAgent, preferredGlobal, "openai", "gemini", "groq"]
     .filter((provider): provider is string => typeof provider === "string" && brains.has(provider as Brain)))];
