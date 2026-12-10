@@ -29,7 +29,7 @@ function enforceTaskSpecialistCoverage(prompt: string, original: PlanStep[]): Pl
     const counts = new Map<number, number>();
     for (const step of plan) counts.set(step.parallelGroup, (counts.get(step.parallelGroup) || 0) + 1);
     const lastGroup = Math.max(0, ...plan.map((step) => step.parallelGroup));
-    const targetGroup = (counts.get(lastGroup) || 0) < 4 ? lastGroup : lastGroup < 3 ? lastGroup + 1 : -1;
+    const targetGroup = lastGroup < 3 ? lastGroup + 1 : (counts.get(lastGroup) || 0) < 4 ? lastGroup : -1;
     if (targetGroup < 0 || plan.length >= 12) return;
     plan.push({ agentId, objective, parallelGroup: targetGroup });
   };
