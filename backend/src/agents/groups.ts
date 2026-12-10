@@ -14,7 +14,7 @@ type PlannedStep = AgentPlanStep;
 
 function buildFallbackPlan(prompt: string, agents: typeof AGENTS): PlannedStep[] {
   const githubTask = /github|repository|repo\b|pull request|commit|branch|source code|\bfile\b/i.test(prompt);
-  const codeTask = /code|bug|fix|debug|implement|build|refactor|android|backend|frontend/i.test(prompt);
+  const codeTask = /code|bug|fix|debug|implement|build|create|write|add|develop|refactor|android|backend|frontend|website|web app|login page|landing page|component|screen|application/i.test(prompt);
   const preferredGroups = codeTask || githubTask
     ? ["development", "engineering", "modification", "inspection", "construction"]
     : ["information", "innovation", "engineering", "inspection", "development"];
