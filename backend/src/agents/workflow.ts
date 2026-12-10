@@ -18,7 +18,7 @@ const retryConfig = { retries: { limit: 1, delay: "2 seconds" as const, backoff:
 
 function enforceTaskSpecialistCoverage(prompt: string, original: PlanStep[]): PlanStep[] {
   const plan = [...original];
-  const githubTask = /github|repository|repo\b|pull request|commit|branch|source code|\bfile\b/i.test(prompt);
+  const githubTask = /github|repository|repo\b|ريبو|مستودع|pull request|commit|branch|source code|\bfile\b/i.test(prompt);
   const codeTask = /code|bug|fix|debug|implement|build|create|write|add|develop|refactor|اعمل|انشئ|إنشاء|انشاء|اكتب|نفذ|android|backend|frontend|website|web app|login page|landing page|component|screen|application/i.test(prompt);
   if (!githubTask) return plan;
 
@@ -154,7 +154,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
             const repaired = await call(repairPrompt);
             valid = enforceTaskSpecialistCoverage(taskPrompt, parseAgentPlanText(repaired, new Set(catalog.map((agent) => agent.id))));
           } catch {
-            const githubTask = /github|repository|repo\b|pull request|commit|branch|source code|\bfile\b/i.test(taskPrompt);
+            const githubTask = /github|repository|repo\b|ريبو|مستودع|pull request|commit|branch|source code|\bfile\b/i.test(taskPrompt);
             const codeTask = /code|bug|fix|debug|implement|build|refactor|اعمل|انشئ|إنشاء|انشاء|اكتب|نفذ|android|backend|frontend/i.test(taskPrompt);
             const preferredGroups = codeTask || githubTask
               ? ["development", "engineering", "modification", "inspection", "construction"]
