@@ -22,6 +22,14 @@ export function classifyProviderValidationFailure(
     };
   }
 
+  if (errorName === "ProviderRedirectError") {
+    return {
+      code: "provider_redirect_blocked",
+      message: "The provider redirected the validation request to a different host. The app blocked the redirect to protect your credential.",
+      status: 502
+    };
+  }
+
   if (errorName === "TimeoutError" || errorName === "AbortError") {
     return {
       code: "provider_timeout",
