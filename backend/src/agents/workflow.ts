@@ -116,9 +116,11 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
             );
             valid = candidates.slice(0, Math.min(3, candidates.length)).map((agent) => ({
               agentId: agent.id,
-              objective: githubTask
-                ? "Inspect the relevant repository context with the granted read-only GitHub capability, then report concrete findings and blockers."
-                : "Analyze the user's task from your specialty and return concrete findings, a deliverable, and unresolved blockers.",
+              objective: githubTask && codeTask
+                ? "Inspect the relevant repository context with github_read, identify the exact files and changes needed, then prepare a proposed patch with github_propose_changes. The proposal must remain pending user approval; do not claim it was applied."
+                : githubTask
+                  ? "Inspect the relevant repository context with the granted read-only GitHub capability, then report concrete findings and blockers."
+                  : "Analyze the user's task from your specialty and return concrete findings, a deliverable, and unresolved blockers.",
               parallelGroup: 0
             }));
           }
