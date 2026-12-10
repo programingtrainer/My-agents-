@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isAllowedOpenAIModel } from "../src/providers/router.ts";
+import { isAllowedOpenAIModel } from "../src/providers/model-catalog.ts";
 
 test("router accepts only the OpenAI models exposed in the app", () => {
   for (const model of [
