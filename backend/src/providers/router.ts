@@ -17,10 +17,14 @@ export async function handleRouter(request: Request, env: Env, pathname: string)
 
   if (request.method === "GET") {
     const rows = await env.DB.prepare(
-      "SELECT agent_id, provider FROM user_router_preferences WHERE user_id = ?"
-    ).bind(user.id).all<{ agent_id: string; provider: string }>();
+      "SELECT agent_id, provider, model FROM user_router_preferences WHERE user_id = ?"
+    ).bind(user.id).all<{ agent_id: string; provider: string; model: string }>();
     const preferences: Record<string, string> = {};
-    for (const row of rows.results || []) preferences[row.agent_id] = row.provider;
+    const models: Record<string, string> = {};
+    for (const row of rows.results || []) {
+      preferences[row.agent_id] = row.provider;
+      if (isAllowedOpenAIModel(row.model)) models[row.agent_id] = row.model;
+    }
     const configuredRows = await env.DB.prepare(
       "SELECT provider FROM user_integrations WHERE user_id = ? AND provider IN ('openai', 'gemini', 'groq')"
     ).bind(user.id).all<{ provider: string }>();
