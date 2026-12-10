@@ -97,7 +97,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
             const repaired = await call(repairPrompt);
             valid = parseAgentPlanText(repaired, new Set(catalog.map((agent) => agent.id)));
           } catch {
-            const githubTask = /github|repository|repo\\b|pull request|commit|branch|source code|\\bfile\\b/i.test(taskPrompt);
+            const githubTask = /github|repository|repo\b|pull request|commit|branch|source code|\bfile\b/i.test(taskPrompt);
             const codeTask = /code|bug|fix|debug|implement|build|refactor|android|backend|frontend/i.test(taskPrompt);
             let candidates = AGENTS.filter((agent) =>
               agent.enabled && !["chief_sayed", "secretary_sarah"].includes(agent.id)
