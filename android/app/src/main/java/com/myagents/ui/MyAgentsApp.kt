@@ -54,7 +54,7 @@ import kotlinx.coroutines.delay
 import org.json.JSONObject
 import org.json.JSONArray
 
-private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, INTEGRATIONS, ROUTER, GITHUB_REPO, APPROVALS, TASKS, OPERATIONS, GROUPS, GROUP_CHAT, MEMORY, AGENTS, CHAT }
+private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, SAYED, SARAH, INTEGRATIONS, ROUTER, GITHUB_REPO, APPROVALS, TASKS, OPERATIONS, GROUPS, GROUP_CHAT, MEMORY, AGENTS, CHAT }
 private data class Agent(val id:String,val name:String,val group:String,val center:String,val approval:Boolean)
 private data class AgentGroup(val id:String,val agentCount:Int,val agents:List<Pair<String,String>>)
 private data class ApprovalFile(val path:String,val content:String)
@@ -142,6 +142,7 @@ fun MyAgentsApp(){
  var message by remember { mutableStateOf<String?>(null) }
  var agents by remember { mutableStateOf<List<Agent>>(emptyList()) }
  var selectedAgent by remember { mutableStateOf<Agent?>(null) }
+ var chatReturnScreen by remember { mutableStateOf(AppScreen.AGENTS) }
  var selectedGroup by remember { mutableStateOf<AgentGroup?>(null) }
 
  LaunchedEffect(token){
@@ -181,9 +182,22 @@ fun MyAgentsApp(){
        try{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(BuildConfig.API_BASE_URL.trimEnd('/')+"/")))}catch(_:Exception){message=s("تعذر فتح الموقع","Could not open website")}
       },{screen=AppScreen.PASSCODE})
       AppScreen.PASSCODE -> PasscodePanel(busy,message,{authenticate("/v1/boss-passcode/login",JSONObject().put("passcode",it))},{screen=AppScreen.LOGIN})
-      AppScreen.DASHBOARD -> Dashboard(agents,{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.ROUTER},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.APPROVALS},{screen=AppScreen.TASKS},{screen=AppScreen.OPERATIONS},{screen=AppScreen.GROUPS},{screen=AppScreen.MEMORY},{screen=AppScreen.AGENTS},{selectedAgent=it;screen=AppScreen.CHAT},{
-       scope.launch{try{token?.let{ApiClient.request("POST","/v1/auth/logout",token=it)}}catch(_:Exception){};SessionStore.clear(context);token=null;screen=AppScreen.LOGIN}
-      })
+      AppScreen.DASHBOARD -> LeadershipDashboard(
+       agents=agents,
+       openSayed={screen=AppScreen.SAYED},
+       openSarah={screen=AppScreen.SARAH},
+       logout={
+        scope.launch{try{token?.let{ApiClient.request("POST","/v1/auth/logout",token=it)}}catch(_:Exception){};SessionStore.clear(context);token=null;screen=AppScreen.LOGIN}
+       }
+      )
+      AppScreen.SAYED -> agents.find{it.id=="chief_sayed"}?.let{agent->
+       LeadershipWorkspace(agent,true,token.orEmpty(),{screen=AppScreen.DASHBOARD},{selectedAgent=agent;chatReturnScreen=screen;screen=AppScreen.CHAT},
+        {screen=AppScreen.TASKS},{screen=AppScreen.OPERATIONS},{screen=AppScreen.APPROVALS},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.ROUTER},{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.GROUPS},{screen=AppScreen.MEMORY},{screen=AppScreen.AGENTS})
+      }?:run{screen=AppScreen.DASHBOARD}
+      AppScreen.SARAH -> agents.find{it.id=="secretary_sarah"}?.let{agent->
+       LeadershipWorkspace(agent,false,token.orEmpty(),{screen=AppScreen.DASHBOARD},{selectedAgent=agent;chatReturnScreen=screen;screen=AppScreen.CHAT},
+        {screen=AppScreen.TASKS},{screen=AppScreen.OPERATIONS},{screen=AppScreen.APPROVALS},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.ROUTER},{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.GROUPS},{screen=AppScreen.MEMORY},{screen=AppScreen.AGENTS})
+      }?:run{screen=AppScreen.DASHBOARD}
       AppScreen.INTEGRATIONS -> Integrations(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.ROUTER -> Router(token.orEmpty(),null){screen=AppScreen.DASHBOARD}
       AppScreen.GITHUB_REPO -> GitHubRepositoryScreen(token.orEmpty()){screen=AppScreen.DASHBOARD}
@@ -193,8 +207,8 @@ fun MyAgentsApp(){
       AppScreen.GROUPS -> AgentGroupDirectory(token.orEmpty(),{screen=AppScreen.DASHBOARD}){selectedGroup=it;screen=AppScreen.GROUP_CHAT}
       AppScreen.GROUP_CHAT -> selectedGroup?.let{AgentGroupChat(it,token.orEmpty()){screen=AppScreen.GROUPS}}?:run{screen=AppScreen.GROUPS}
       AppScreen.MEMORY -> AgentMemoryScreen(token.orEmpty(),agents){screen=AppScreen.DASHBOARD}
-      AppScreen.AGENTS -> AgentDirectory(agents,{screen=AppScreen.DASHBOARD}){selectedAgent=it;screen=AppScreen.CHAT}
-      AppScreen.CHAT -> selectedAgent?.let{AgentChat(it,token.orEmpty()){screen=AppScreen.AGENTS}}?:run{screen=AppScreen.AGENTS}
+      AppScreen.AGENTS -> AgentDirectory(agents,{screen=AppScreen.DASHBOARD}){selectedAgent=it;chatReturnScreen=AppScreen.AGENTS;screen=AppScreen.CHAT}
+      AppScreen.CHAT -> selectedAgent?.let{AgentChat(it,token.orEmpty()){screen=chatReturnScreen}}?:run{screen=chatReturnScreen}
      }
     }
    }
@@ -410,6 +424,137 @@ fun MyAgentsApp(){
   Button({submit(code)},Modifier.fillMaxWidth().height(50.dp),enabled=!busy&&code.isNotBlank()){Text(s("دخول","CONTINUE"))}
  }
 }
+
+@Composable private fun LeadershipDashboard(
+ agents:List<Agent>,
+ openSayed:()->Unit,
+ openSarah:()->Unit,
+ logout:()->Unit
+){
+ val sayed=agents.find{it.id=="chief_sayed"}
+ val sarah=agents.find{it.id=="secretary_sarah"}
+ Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(14.dp)){
+  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+   Column(verticalArrangement=Arrangement.spacedBy(3.dp)){
+    Text("MY AGENTS  /  "+s("مركز القيادة","COMMAND CENTER"),color=cyan,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
+    Text(s("مساحة العمل الرئيسية","Your leadership workspace"),color=Color.White,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.ExtraBold)
+   }
+   Surface(color=Color(0xFF12352F),shape=RoundedCornerShape(50.dp)){
+    Text(s("متصل","ONLINE"),Modifier.padding(horizontal=11.dp,vertical=7.dp),color=green,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+   }
+  }
+  Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF10243A)),shape=RoundedCornerShape(22.dp)){
+   Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF153A57),Color(0xFF101D35),Color(0xFF211D43)))).padding(17.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
+    Text(s("قيادة أبسط. إنجاز أكثر.","TWO LEADERS. ONE WORKSPACE."),color=cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+    Text(s("سيد يقود التنفيذ، وسارة تدير وتنظم أعمالك.","Sayed leads execution. Sarah manages and organizes your work."),color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+    Text(s("كل الوكلاء والتكاملات الحالية تظل تعمل في الخلفية ويمكن الوصول لأدواتها من مساحات العمل.","Your existing agents and integrations remain available through the two workspaces."),color=muted,style=MaterialTheme.typography.bodySmall)
+   }
+  }
+  if(sayed!=null) LeadershipCard(sayed,true,Modifier.fillMaxWidth(),openSayed)
+  if(sarah!=null) LeadershipCard(sarah,false,Modifier.fillMaxWidth(),openSarah)
+  Spacer(Modifier.weight(1f))
+  Text(s("الوكلاء المتخصصون والمجموعات والتكاملات ما زالت جزءًا من النظام.","Specialist agents, groups and integrations remain part of the system."),color=muted,style=MaterialTheme.typography.bodySmall)
+  TextButton(logout,Modifier.align(Alignment.End)){Text(s("تسجيل الخروج","SIGN OUT"),color=muted)}
+ }
+}
+
+@Composable private fun LeadershipCard(agent:Agent,isSayed:Boolean,modifier:Modifier=Modifier,onClick:()->Unit){
+ val accent=if(isSayed)cyan else Color(0xFFB69CFF)
+ Card(modifier.clickable(onClick=onClick),colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(21.dp),elevation=CardDefaults.cardElevation(defaultElevation=5.dp)){
+  Row(Modifier.fillMaxWidth().padding(17.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
+   Surface(color=if(isSayed)Color(0xFF12334A) else Color(0xFF2B2448),shape=RoundedCornerShape(17.dp),border=androidx.compose.foundation.BorderStroke(1.dp,accent.copy(alpha=.5f))){
+    Text(if(isSayed)"S" else "S",Modifier.padding(horizontal=19.dp,vertical=15.dp),color=accent,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Black)
+   }
+   Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+    Text(if(isSayed)s("سيد","SAYED") else s("سارة","SARAH"),color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.ExtraBold)
+    Text(if(isSayed)s("المدير التنفيذي • التخطيط والتنفيذ","EXECUTIVE LEAD • PLAN & EXECUTE") else s("السكرتيرة الشخصية • التنظيم والمتابعة","PERSONAL SECRETARY • ORGANIZE & TRACK"),color=accent,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+    Text(if(isSayed)s("المشروعات، توزيع المهام، متابعة الوكلاء وتسليم النتائج","Projects, delegation, agent tracking and delivery") else s("المهام، المواعيد، الملخصات والتنسيق المباشر مع سيد","Tasks, schedule, summaries and direct coordination with Sayed"),color=muted,style=MaterialTheme.typography.bodySmall)
+   }
+   Text("›",color=accent,style=MaterialTheme.typography.headlineMedium)
+  }
+ }
+}
+
+@Composable private fun LeadershipWorkspace(
+ agent:Agent,
+ isSayed:Boolean,
+ token:String,
+ back:()->Unit,
+ openChat:()->Unit,
+ tasks:()->Unit,
+ operations:()->Unit,
+ approvals:()->Unit,
+ github:()->Unit,
+ router:()->Unit,
+ integrations:()->Unit,
+ groups:()->Unit,
+ memory:()->Unit,
+ directory:()->Unit
+){
+ val accent=if(isSayed)cyan else Color(0xFFB69CFF)
+ Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  PageHeader(if(isSayed)s("مساحة سيد","SAYED WORKSPACE") else s("مساحة سارة","SARAH WORKSPACE"),back)
+  Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF10243A)),shape=RoundedCornerShape(19.dp)){
+   Column(Modifier.fillMaxWidth().background(Brush.linearGradient(if(isSayed)listOf(Color(0xFF153A57),Color(0xFF101D35)) else listOf(Color(0xFF33284F),Color(0xFF151B31)))).padding(15.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+    Text(if(isSayed)"SAYED  /  EXECUTIVE ASSISTANT" else "SARAH  /  PERSONAL SECRETARY",color=accent,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+    Text(if(isSayed)s("أنا سيد. أرتب خطة العمل وأقود تنفيذ المهام مع فريق الوكلاء.","I'm Sayed. I plan the work and lead execution with the agent team.") else s("أنا سارة. أنظم طلباتك ومواعيدك وأتابع تقدم الأعمال مع سيد.","I'm Sarah. I organize your requests and schedule, and follow up with Sayed."),color=Color.White,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+   }
+  }
+  ActionTile(if(isSayed)s("تحدث مع سيد","CHAT WITH SAYED") else s("تحدث مع سارة","CHAT WITH SARAH"),s("محادثة مستقلة وسجل خاص","Dedicated conversation and history"),Modifier.fillMaxWidth(),openChat)
+  Text(s("إدارة العمل","WORK MANAGEMENT"),color=accent,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
+  ActionTile(s("مركز تنفيذ المهام","MULTI-AGENT TASK CENTER"),if(isSayed)s("خطط ووزع وتابع التنفيذ مع الوكلاء","Plan, delegate and track specialist agents") else s("عرض كل المهام ومتابعة تقدمها","View all tasks and track progress"),Modifier.fillMaxWidth(),tasks)
+  if(!isSayed) SarahDirectHandoff(token,tasks)
+  ActionTile(s("التقارير والعمليات","OPERATIONS & REPORTS"),s("ملخصات التنفيذ والتنبيهات","Execution summaries and alerts"),Modifier.fillMaxWidth(),operations)
+  ActionTile(s("الموافقات","ACTION APPROVALS"),s("مراجعة الإجراءات الخارجية قبل تنفيذها","Review external actions before execution"),Modifier.fillMaxWidth(),approvals)
+  Text(s("أدوات النظام","SYSTEM TOOLS"),color=accent,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
+  ActionTile(s("التكاملات ومفاتيح API","INTEGRATIONS & API KEYS"),s("إدارة الاتصالات الحالية","Manage existing connections"),Modifier.fillMaxWidth(),integrations)
+  ActionTile(s("راوتر الذكاء الاصطناعي","AI ROUTER"),s("إعداد مزود الذكاء الاصطناعي","Configure AI provider"),Modifier.fillMaxWidth(),router)
+  ActionTile(s("مستودعات GitHub","GITHUB REPOSITORIES"),s("إدارة مستودعات ومشروعات GitHub","Manage GitHub repositories and projects"),Modifier.fillMaxWidth(),github)
+  ActionTile(s("محادثات المجموعات","AGENT GROUPS"),s("التواصل مع الفرق المتخصصة","Talk to specialist teams"),Modifier.fillMaxWidth(),groups)
+  ActionTile(s("ذاكرة الوكلاء","AGENT MEMORY"),s("إدارة المعلومات والدروس المحفوظة","Manage saved context and lessons"),Modifier.fillMaxWidth(),memory)
+  ActionTile(s("دليل الوكلاء","AGENT DIRECTORY"),s("الوصول إلى جميع الوكلاء المتخصصين","Access all specialist agents"),Modifier.fillMaxWidth(),directory)
+ }
+}
+
+
+@Composable private fun SarahDirectHandoff(token:String,openTasks:()->Unit){
+ val scope=rememberCoroutineScope()
+ var prompt by remember{mutableStateOf("")}
+ var busy by remember{mutableStateOf(false)}
+ var status by remember{mutableStateOf<String?>(null)}
+ Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF211D35)),shape=RoundedCornerShape(17.dp)){
+  Column(Modifier.fillMaxWidth().padding(13.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
+   Text(s("تحويل مباشر إلى سيد","DIRECT HANDOFF TO SAYED"),color=Color(0xFFB69CFF),style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
+   Text(s("اكتبي المهمة هنا، وسيبدأ نظام التنفيذ متعدد الوكلاء التخطيط باستخدام سيد ثم يوزع العمل على المتخصصين.","Describe the task here. The multi-agent workflow will ask Sayed to plan it and then delegate to specialists."),color=muted,style=MaterialTheme.typography.bodySmall)
+   OutlinedTextField(value=prompt,onValueChange={prompt=it},modifier=Modifier.fillMaxWidth(),label={Text(s("المهمة المطلوب تنفيذها","Task to execute"))},minLines=3,maxLines=5,enabled=!busy,shape=RoundedCornerShape(12.dp))
+   Button(onClick={
+    val requestText=prompt.trim()
+    if(requestText.isNotBlank()&&!busy){
+     scope.launch{
+      busy=true;status=null
+      try{
+       val body=JSONObject().put("prompt","Direct handoff from Sarah to Sayed. User request:\n"+requestText).put("title","Sarah → Sayed: "+requestText.take(80))
+       val response=ApiClient.request("POST","/v1/tasks",body,token)
+       val id=response.optString("taskId")
+       if(id.isBlank()||id=="null")throw IllegalStateException(s("الخادم لم يؤكد إنشاء المهمة.","The server did not confirm task creation."))
+       prompt=""
+       status=s("تم تسليم المهمة لسيد بنجاح. رقم المهمة: ","Task handed to Sayed. Task ID: ")+id
+      }catch(e:Exception){status=e.message?:s("تعذر تحويل المهمة. لم يتم تأكيد إنشائها.","Handoff failed; task creation was not confirmed.")}
+      finally{busy=false}
+     }
+    }
+   },modifier=Modifier.fillMaxWidth(),enabled=!busy&&prompt.isNotBlank(),shape=RoundedCornerShape(12.dp)){
+    if(busy)CircularProgressIndicator(Modifier.size(17.dp),strokeWidth=2.dp,color=Color.White)
+    else Text(s("إرسال المهمة إلى سيد","SEND TASK TO SAYED"),fontWeight=FontWeight.Bold)
+   }
+   if(status!=null){
+    Text(status!!,color=if(status!!.contains("تعذر")||status!!.contains("failed"))Color(0xFFFFB36B) else green,style=MaterialTheme.typography.bodySmall)
+    TextButton(onClick=openTasks,modifier=Modifier.align(Alignment.End)){Text(s("افتح متابعة المهام","OPEN TASK TRACKER"),color=cyan)}
+   }
+  }
+ }
+}
+
 @Composable private fun Dashboard(agents:List<Agent>,integrations:()->Unit,router:()->Unit,github:()->Unit,approvals:()->Unit,tasks:()->Unit,operations:()->Unit,groups:()->Unit,memory:()->Unit,directory:()->Unit,openAgent:(Agent)->Unit,logout:()->Unit){
  val sayed=agents.find{it.id=="chief_sayed"}
  val sarah=agents.find{it.id=="secretary_sarah"}
