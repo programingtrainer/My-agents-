@@ -326,6 +326,8 @@ async function executeTaskStatus(
     error: step.error,
     result: step.result ? step.result.slice(0, 2500) : null
   }));
+  let plan: unknown = null;
+  try { if (task.plan_json) plan = JSON.parse(task.plan_json); } catch { plan = null; }
   return {
     taskId: task.id,
     title: task.title,
@@ -340,7 +342,7 @@ async function executeTaskStatus(
     },
     steps,
     result: task.result,
-    plan: task.plan_json ? JSON.parse(task.plan_json) : null
+    plan
   };
 }
 
