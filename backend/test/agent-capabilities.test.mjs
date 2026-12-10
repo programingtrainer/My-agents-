@@ -28,3 +28,11 @@ test("write-like tools are proposal tools protected by approval", () => {
 test("the agent registry contains seventy configured agents", () => {
   assert.equal(AGENTS.length, 70);
 });
+
+
+test("protection and security testing agents receive read-only repository access", () => {
+  for (const agent of AGENTS.filter((item) => item.group === "protection" || item.group === "security_testing")) {
+    assert.deepEqual(agent.allowedTools, ["github_read"], agent.id);
+    assert.equal(agent.requiresApproval, true, agent.id);
+  }
+});
