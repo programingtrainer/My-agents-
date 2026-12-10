@@ -98,13 +98,15 @@ export async function handleAgentGroups(request: Request, env: Env, pathname: st
       return json({ ok: true, groupId, directAgent: commandAgent.id, result });
     }
 
-    const catalog = groupAgents.map((agent) => ({ id: agent.id, name: agent.name, instructions: agent.instructions }));
+    const catalog = groupAgents.map((agent) => ({ id: agent.id, name: agent.name, instructions: agent.instructions, tools: agent.allowedTools }));
     const planning = [
       "You are Sayed, coordinating one group conversation.",
       "Select 1 to 12 distinct agents ONLY from the supplied group catalog.",
       "Split the request into useful steps. Independent steps may share a parallelGroup; later groups run after earlier groups and may use their outputs.",
       "Use parallelGroup integers 0 through 3, starting at 0 without gaps, with at most 4 agents per group. Return only JSON: {\"steps\":[{\"agentId\":\"exact id\",\"objective\":\"specific task\",\"parallelGroup\":0}]}",
       "Do not invent IDs or ask agents to perform external actions.",
+      "For repository review, prefer specialists whose catalog tools include github_read. Never assign a tool-dependent step to an agent without that tool.",
+      "For a simple conversational request, use one relevant specialist; use multiple agents only when their contributions are genuinely distinct.",
       "Group catalog: " + JSON.stringify(catalog),
       history ? "Recent conversation context:\n" + history : "",
       "User's new message:\n" + prompt
