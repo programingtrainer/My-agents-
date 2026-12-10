@@ -18,8 +18,8 @@ const retryConfig = { retries: { limit: 1, delay: "2 seconds" as const, backoff:
 
 function enforceTaskSpecialistCoverage(prompt: string, original: PlanStep[]): PlanStep[] {
   const plan = [...original];
-  const githubTask = /github|repository|repo\b|pull request|commit|branch|source code|\bfile\b/i.test(prompt);
-  const codeTask = /code|bug|fix|debug|implement|build|create|write|add|develop|refactor|android|backend|frontend|website|web app|login page|landing page|component|screen|application/i.test(prompt);
+  const githubTask = /github|repository|repo\b|ريبو|مستودع|pull request|commit|branch|source code|\bfile\b/i.test(prompt);
+  const codeTask = /code|bug|fix|debug|implement|build|create|write|add|develop|refactor|اعمل|انشئ|إنشاء|انشاء|اكتب|نفذ|android|backend|frontend|website|web app|login page|landing page|component|screen|application/i.test(prompt);
   if (!githubTask) return plan;
 
   const hasRead = (agentId: string) => Boolean(getAgent(agentId)?.allowedTools.includes("github_read"));
@@ -36,8 +36,12 @@ function enforceTaskSpecialistCoverage(prompt: string, original: PlanStep[]): Pl
 
   if (codeTask) {
     const implementerGroups = ["development", "engineering", "modification", "construction"];
-    const implementer = plan.find((step) => hasRead(step.agentId) && hasProposal(step.agentId)
-      && implementerGroups.includes(getAgent(step.agentId)?.group || ""));
+    const needsRepoCreation = /create|make|new|إنشاء|انشئ|اعمل|جديد|جديدة/i.test(prompt)
+      && /github|repository|repo|ريبو|مستودع/i.test(prompt);
+    const canImplement = (agentId: string) => hasRead(agentId) && hasProposal(agentId)
+      && implementerGroups.includes(getAgent(agentId)?.group || "")
+      && (!needsRepoCreation || Boolean(getAgent(agentId)?.allowedTools.includes("github_create_repository")));
+    const implementer = plan.find((step) => canImplement(step.agentId));
     if (implementer) {
       for (let index = plan.length - 1; index >= 0; index--) {
         const step = plan[index];
@@ -46,10 +50,10 @@ function enforceTaskSpecialistCoverage(prompt: string, original: PlanStep[]): Pl
     }
     if (!implementer) {
       const candidate = AGENTS.find((agent) => agent.enabled && !plan.some((step) => step.agentId === agent.id)
-        && agent.allowedTools.includes("github_read") && agent.allowedTools.includes("github_propose_changes")
-        && ["development", "engineering", "modification", "construction"].includes(agent.group));
-      if (candidate) append(candidate.id,
-        "Inspect the repository with github_read, then prepare a complete approval-gated change proposal with github_propose_changes. Do not claim the changes were applied.");
+        && canImplement(agent.id));
+      if (candidate) append(candidate.id, needsRepoCreation
+        ? "Create the requested GitHub repository with github_create_repository, upload the supplied starter files, then verify the repository and uploaded file listing with github_read. Do not claim success without tool confirmation."
+        : "Inspect the repository with github_read, then prepare a complete approval-gated change proposal with github_propose_changes. Do not claim the changes were applied.");
     }
     const reviewer = AGENTS.find((agent) => agent.enabled && !plan.some((step) => step.agentId === agent.id)
       && agent.allowedTools.includes("github_read") && agent.group === "inspection");
@@ -150,8 +154,8 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
             const repaired = await call(repairPrompt);
             valid = enforceTaskSpecialistCoverage(taskPrompt, parseAgentPlanText(repaired, new Set(catalog.map((agent) => agent.id))));
           } catch {
-            const githubTask = /github|repository|repo\b|pull request|commit|branch|source code|\bfile\b/i.test(taskPrompt);
-            const codeTask = /code|bug|fix|debug|implement|build|refactor|android|backend|frontend/i.test(taskPrompt);
+            const githubTask = /github|repository|repo\b|ريبو|مستودع|pull request|commit|branch|source code|\bfile\b/i.test(taskPrompt);
+            const codeTask = /code|bug|fix|debug|implement|build|refactor|اعمل|انشئ|إنشاء|انشاء|اكتب|نفذ|android|backend|frontend/i.test(taskPrompt);
             const preferredGroups = codeTask || githubTask
               ? ["development", "engineering", "modification", "inspection", "construction"]
               : ["information", "innovation", "engineering", "inspection", "development"];
