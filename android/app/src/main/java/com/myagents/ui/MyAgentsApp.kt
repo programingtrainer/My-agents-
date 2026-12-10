@@ -122,6 +122,15 @@ private val cyan=Color(0xFF42D5FF)
 private val muted=Color(0xFF9DB0C7)
 private val green=Color(0xFF62DDB0)
 private val brains=listOf("openai" to "ChatGPT","gemini" to "Gemini","groq" to "Groq")
+private val openAiModels=listOf(
+ "gpt-6-luna" to "GPT-6 Luna · Efficient",
+ "gpt-6.1-terra" to "GPT-6.1 Terra · Vision and reasoning",
+ "gpt-6.2-sol" to "GPT-6.2 Sol · Advanced general work",
+ "gpt-6.2-astra" to "GPT-6.2 Astra · Most capable",
+ "gpt-5.4-mini" to "GPT-5.4 mini",
+ "gpt-5.5" to "GPT-5.5",
+ "gpt-5.5-pro" to "GPT-5.5 Pro"
+)
 private val services=listOf(
  "openai" to "OpenAI / ChatGPT","gemini" to "Google Gemini","groq" to "Groq",
  "github" to "GitHub","cloudflare" to "Cloudflare","huggingface" to "Hugging Face",
@@ -1274,6 +1283,8 @@ fun MyAgentsApp(){
 @Composable private fun Router(token:String,agent:Agent?,back:()->Unit){
  val scope=rememberCoroutineScope()
  var chosen by remember{mutableStateOf("openai")}
+ var chosenModel by remember(agent?.id){mutableStateOf("gpt-6-luna")}
+ var modelExpanded by remember{mutableStateOf(false)}
  var configured by remember{mutableStateOf<Set<String>>(emptySet())}
  var busy by remember{mutableStateOf(false)}
  var note by remember{mutableStateOf<String?>(null)}
@@ -1281,9 +1292,13 @@ fun MyAgentsApp(){
   try{
    val r=ApiClient.request("GET","/v1/router",token=token)
    val all=r.optJSONObject("agents")
+   val models=r.optJSONObject("agentModels")
    val list=r.optJSONArray("configuredProviders")
    configured=(0 until (list?.length()?:0)).mapNotNull{list?.optString(it)}.toSet()
    chosen=if(agent==null)r.optString("defaultProvider","openai") else all?.optString(agent.id)?.takeIf{it in listOf("openai","gemini","groq")}?:r.optString("defaultProvider","openai")
+   val validModels=openAiModels.map{it.first}
+   val globalModel=r.optString("defaultModel","gpt-6-luna").takeIf{it in validModels}?: "gpt-6-luna"
+   chosenModel=if(agent==null)globalModel else models?.optString(agent.id)?.takeIf{it in validModels}?:globalModel
    if(chosen !in configured) note=s("لا يوجد مزود ذكاء اصطناعي متصل بعد. أضف مفتاح API أولاً.","No AI provider is connected yet. Add an API key first.")
   }catch(e:Exception){note=e.message}
  }
@@ -1304,12 +1319,37 @@ fun MyAgentsApp(){
     }
    }
   }
+  if(chosen=="openai"){
+   Spacer(Modifier.height(5.dp))
+   Text(s("موديل OpenAI","OPENAI MODEL"),color=Color.White,fontWeight=FontWeight.Bold)
+   Box(Modifier.fillMaxWidth()){
+    OutlinedTextField(
+     value=openAiModels.find{it.first==chosenModel}?.let{it.first+" · "+it.second}?:chosenModel,
+     onValueChange={},
+     readOnly=true,
+     modifier=Modifier.fillMaxWidth().clickable{modelExpanded=true},
+     label={Text(s("اختر الموديل","Choose model"))},
+     trailingIcon={Text("⌄",color=cyan)}
+    )
+    DropdownMenu(expanded=modelExpanded,onDismissRequest={modelExpanded=false}){
+     openAiModels.forEach{(id,label)->
+      DropdownMenuItem(text={Text(id+" · "+label)},onClick={chosenModel=id;modelExpanded=false})
+     }
+    }
+   }
+   Text(s("تقدر تختار موديل مختلف لكل إيجينت، أو تضبط موديل افتراضي لكل الوكلاء من الراوتر العام.","Choose a different model for each agent, or set a default for all agents in the global router."),color=muted,style=MaterialTheme.typography.bodySmall)
+  }
   if(note!=null)Text(note!!,color=if(configured.isEmpty())Color(0xFFFFC46B) else Color(0xFFFF8A80))
   Spacer(Modifier.weight(1f))
-  Button({scope.launch{busy=true;try{ApiClient.request("POST","/v1/router",JSONObject().put("provider",chosen).put("agentId",agent?.id?: "*"),token);note=s("تم حفظ العقل المحدد","Selected brain saved")}catch(e:Exception){note=e.message};busy=false}},Modifier.fillMaxWidth().height(52.dp),enabled=!busy&&chosen in configured,shape=RoundedCornerShape(14.dp)){
+  Button({scope.launch{busy=true;try{
+   val body=JSONObject().put("provider",chosen).put("agentId",agent?.id?: "*")
+   if(chosen=="openai")body.put("model",chosenModel)
+   ApiClient.request("POST","/v1/router",body,token)
+   note=s("تم حفظ إعدادات العقل والموديل","Brain and model settings saved")
+  }catch(e:Exception){note=e.message};busy=false}},Modifier.fillMaxWidth().height(52.dp),enabled=!busy&&chosen in configured,shape=RoundedCornerShape(14.dp)){
    Text(if(busy)s("جارٍ الحفظ...","SAVING...") else s("حفظ الاختيار","SAVE SELECTION"))
   }
-  Text(s("المزودات غير المتصلة مش هتظهر كاختيار متاح. أضف المفتاح من مركز API.","Unconnected providers cannot be selected. Add a key in API Center."),color=muted,style=MaterialTheme.typography.bodySmall)
+  Text(s("المزودات غير المتصلة مش هتظهر كاختيار متاح. أضف مفتاح API من مركز API.","Unconnected providers cannot be selected. Add an API key in API Center."),color=muted,style=MaterialTheme.typography.bodySmall)
  }
 }
 @Composable private fun AgentDirectory(agents:List<Agent>,back:()->Unit,open:(Agent)->Unit){
