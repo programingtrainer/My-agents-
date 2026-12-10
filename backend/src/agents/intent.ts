@@ -37,7 +37,7 @@ export function isExplicitExecutionRequest(prompt: string): boolean {
   const request = extractLatestUserRequest(prompt);
   const value = request.toLowerCase().trim();
   if (!value || isCapabilityQuestion(value)) return false;
-  if (/^(?:اعمل|أعمل)\\s+(?:ايه|إيه|ماذا|ازاي|إزاي)(?:\\s|[؟?]|$)/i.test(value)) return false;
+  if (/^(?:اعمل|أعمل)\s+(?:ايه|إيه|ماذا|ازاي|إزاي)(?:\s|[؟?]|$)/i.test(value)) return false;
 
   const englishAction = "(?:build|implement|fix|debug|develop|create|write|update|refactor|test|prepare|research|investigate|review|inspect|audit)";
   const arabicAction = "(?:نفذ|اعمل|صلح|ظبط|ابني|ابنِ|أنشئ|انشئ|طور|اكتب|جهز|راجع|حلل|افحص|اختبر|ابحث)";
