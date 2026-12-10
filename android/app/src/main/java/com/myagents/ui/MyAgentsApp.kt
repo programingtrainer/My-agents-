@@ -190,11 +190,11 @@ fun MyAgentsApp(){
        }
       )
       AppScreen.SAYED -> agents.find{it.id=="chief_sayed"}?.let{agent->
-       LeadershipWorkspace(agent,true,{screen=AppScreen.DASHBOARD},{selectedAgent=agent;screen=AppScreen.CHAT},
+       LeadershipWorkspace(agent,true,token.orEmpty(),{screen=AppScreen.DASHBOARD},{selectedAgent=agent;screen=AppScreen.CHAT},
         {screen=AppScreen.TASKS},{screen=AppScreen.OPERATIONS},{screen=AppScreen.APPROVALS},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.ROUTER},{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.GROUPS},{screen=AppScreen.MEMORY},{screen=AppScreen.AGENTS})
       }?:run{screen=AppScreen.DASHBOARD}
       AppScreen.SARAH -> agents.find{it.id=="secretary_sarah"}?.let{agent->
-       LeadershipWorkspace(agent,false,{screen=AppScreen.DASHBOARD},{selectedAgent=agent;screen=AppScreen.CHAT},
+       LeadershipWorkspace(agent,false,token.orEmpty(),{screen=AppScreen.DASHBOARD},{selectedAgent=agent;screen=AppScreen.CHAT},
         {screen=AppScreen.TASKS},{screen=AppScreen.OPERATIONS},{screen=AppScreen.APPROVALS},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.ROUTER},{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.GROUPS},{screen=AppScreen.MEMORY},{screen=AppScreen.AGENTS})
       }?:run{screen=AppScreen.DASHBOARD}
       AppScreen.INTEGRATIONS -> Integrations(token.orEmpty()){screen=AppScreen.DASHBOARD}
@@ -477,6 +477,7 @@ fun MyAgentsApp(){
 @Composable private fun LeadershipWorkspace(
  agent:Agent,
  isSayed:Boolean,
+ token:String,
  back:()->Unit,
  openChat:()->Unit,
  tasks:()->Unit,
@@ -500,7 +501,8 @@ fun MyAgentsApp(){
   }
   ActionTile(if(isSayed)s("تحدث مع سيد","CHAT WITH SAYED") else s("تحدث مع سارة","CHAT WITH SARAH"),s("محادثة مستقلة وسجل خاص","Dedicated conversation and history"),Modifier.fillMaxWidth(),openChat)
   Text(s("إدارة العمل","WORK MANAGEMENT"),color=accent,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
-  ActionTile(s("مركز تنفيذ المهام","MULTI-AGENT TASK CENTER"),if(isSayed)s("خطط ووزع وتابع التنفيذ مع الوكلاء","Plan, delegate and track specialist agents") else s("تحويل مباشر إلى سيد ومتابعة المهمة","Send work directly into Sayed's task workflow"),Modifier.fillMaxWidth(),tasks)
+  ActionTile(s("مركز تنفيذ المهام","MULTI-AGENT TASK CENTER"),if(isSayed)s("خطط ووزع وتابع التنفيذ مع الوكلاء","Plan, delegate and track specialist agents") else s("عرض كل المهام ومتابعة تقدمها","View all tasks and track progress"),Modifier.fillMaxWidth(),tasks)
+  if(!isSayed) SarahDirectHandoff(token,tasks)
   ActionTile(s("التقارير والعمليات","OPERATIONS & REPORTS"),s("ملخصات التنفيذ والتنبيهات","Execution summaries and alerts"),Modifier.fillMaxWidth(),operations)
   ActionTile(s("الموافقات","ACTION APPROVALS"),s("مراجعة الإجراءات الخارجية قبل تنفيذها","Review external actions before execution"),Modifier.fillMaxWidth(),approvals)
   Text(s("أدوات النظام","SYSTEM TOOLS"),color=accent,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
@@ -510,6 +512,45 @@ fun MyAgentsApp(){
   ActionTile(s("محادثات المجموعات","AGENT GROUPS"),s("التواصل مع الفرق المتخصصة","Talk to specialist teams"),Modifier.fillMaxWidth(),groups)
   ActionTile(s("ذاكرة الوكلاء","AGENT MEMORY"),s("إدارة المعلومات والدروس المحفوظة","Manage saved context and lessons"),Modifier.fillMaxWidth(),memory)
   ActionTile(s("دليل الوكلاء","AGENT DIRECTORY"),s("الوصول إلى جميع الوكلاء المتخصصين","Access all specialist agents"),Modifier.fillMaxWidth(),directory)
+ }
+}
+
+
+@Composable private fun SarahDirectHandoff(token:String,openTasks:()->Unit){
+ val scope=rememberCoroutineScope()
+ var prompt by remember{mutableStateOf("")}
+ var busy by remember{mutableStateOf(false)}
+ var status by remember{mutableStateOf<String?>(null)}
+ Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF211D35)),shape=RoundedCornerShape(17.dp)){
+  Column(Modifier.fillMaxWidth().padding(13.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
+   Text(s("تحويل مباشر إلى سيد","DIRECT HANDOFF TO SAYED"),color=Color(0xFFB69CFF),style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
+   Text(s("اكتبي المهمة هنا، وسيبدأ نظام التنفيذ متعدد الوكلاء التخطيط باستخدام سيد ثم يوزع العمل على المتخصصين.","Describe the task here. The multi-agent workflow will ask Sayed to plan it and then delegate to specialists."),color=muted,style=MaterialTheme.typography.bodySmall)
+   OutlinedTextField(value=prompt,onValueChange={prompt=it},modifier=Modifier.fillMaxWidth(),label={Text(s("المهمة المطلوب تنفيذها","Task to execute"))},minLines=3,maxLines=5,enabled=!busy,shape=RoundedCornerShape(12.dp))
+   Button(onClick={
+    val requestText=prompt.trim()
+    if(requestText.isNotBlank()&&!busy){
+     scope.launch{
+      busy=true;status=null
+      try{
+       val body=JSONObject().put("prompt","Direct handoff from Sarah to Sayed. User request:\n"+requestText).put("title","Sarah → Sayed: "+requestText.take(80))
+       val response=ApiClient.request("POST","/v1/tasks",body,token)
+       val id=response.optString("taskId")
+       if(id.isBlank()||id=="null")throw IllegalStateException(s("الخادم لم يؤكد إنشاء المهمة.","The server did not confirm task creation."))
+       prompt=""
+       status=s("تم تسليم المهمة لسيد بنجاح. رقم المهمة: ","Task handed to Sayed. Task ID: ")+id
+      }catch(e:Exception){status=e.message?:s("تعذر تحويل المهمة. لم يتم تأكيد إنشائها.","Handoff failed; task creation was not confirmed.")}
+      finally{busy=false}
+     }
+    }
+   },modifier=Modifier.fillMaxWidth(),enabled=!busy&&prompt.isNotBlank(),shape=RoundedCornerShape(12.dp)){
+    if(busy)CircularProgressIndicator(Modifier.size(17.dp),strokeWidth=2.dp,color=Color.White)
+    else Text(s("إرسال المهمة إلى سيد","SEND TASK TO SAYED"),fontWeight=FontWeight.Bold)
+   }
+   if(status!=null){
+    Text(status!!,color=if(status!!.contains("تعذر")||status!!.contains("failed"))Color(0xFFFFB36B) else green,style=MaterialTheme.typography.bodySmall)
+    TextButton(onClick=openTasks,modifier=Modifier.align(Alignment.End)){Text(s("افتح متابعة المهام","OPEN TASK TRACKER"),color=cyan)}
+   }
+  }
  }
 }
 
