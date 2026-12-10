@@ -460,7 +460,14 @@ async function executeLeadershipMessage(
   await env.DB.prepare(
     "INSERT INTO agent_chat_messages (id, user_id, agent_id, role, content, provider, model, created_at) VALUES (?, ?, ?, 'assistant', ?, ?, ?, ?)"
   ).bind(crypto.randomUUID(), userId, recipient.id, reply.text, provider, reply.model, new Date(Date.now() + 1).toISOString()).run();
-  return { from: sender.id, to: recipient.id, reply: reply.text, storedInRecipientChat: true };
+  await env.DB.prepare(
+    "INSERT INTO agent_chat_messages (id, user_id, agent_id, role, content, provider, model, created_at) VALUES (?, ?, ?, 'assistant', ?, ?, ?, ?)"
+  ).bind(
+    crypto.randomUUID(), userId, sender.id,
+    "Internal handoff to " + recipient.name + ":\n" + message + "\n\nReply from " + recipient.name + ":\n" + reply.text,
+    provider, reply.model, new Date(Date.now() + 2).toISOString()
+  ).run();
+  return { from: sender.id, to: recipient.id, reply: reply.text, storedInRecipientChat: true, storedInSenderChat: true };
 }
 
 async function executeOperationsRead(env: Env, userId: string): Promise<Record<string, unknown>> {
@@ -494,16 +501,16 @@ function extractLatestUserRequest(prompt: string): string {
 function isExplicitExecutionRequest(prompt: string): boolean {
   const request = extractLatestUserRequest(prompt);
   const normalized = request.toLowerCase().trim();
-  if (!normalized || /^(how|what|why|where|when|who|can you explain|explain|tell me about|ازاي|إزاي|كيف|ما هو|ما هي|اشرح|يعني ايه|يعني إيه)/i.test(normalized)) return false;
-  return /\\b(build|implement|fix|debug|develop|create|write|update|refactor|test|review this (code|repo|repository)|analyze this (repo|repository)|make me|prepare)\\b|\\b(i need you to|please build|please fix|please create|can you build|can you create|can you fix)\\b|عاوزك|عايزك|محتاجك|نفذ|اعمل|صلح|ظبط|ابني|ابنِ|انشئ|أنشئ|طور|اكتبلي|اعمللي|جهزلي|راجعلي|حلللي|اختبرلي/i.test(request);
+  if (!normalized || /^(how|what|why|where|when|who|can you explain|could you explain|explain|tell me about|ازاي|إزاي|كيف|ما هو|ما هي|اشرح|يعني ايه|يعني إيه|عاوزك تشرح|عايزك تشرح|عاوزك توضح|عايزك توضح)/i.test(normalized)) return false;
+  return /\b(build|implement|fix|debug|develop|create|write|update|refactor|test|review this (code|repo|repository)|analyze this (repo|repository)|make me|prepare)\b|\b(i need you to|please build|please fix|please create|can you build|can you create|can you fix)\b|(?:عاوزك|عايزك|محتاجك)\s*(?:تنفذ|تعمل|تصلح|تظبط|تبني|تنشئ|تطور|تكتب|تجهز|تراجع|تحلل|تختبر)|نفذ|اعمل|صلح|ظبط|ابني|ابنِ|انشئ|أنشئ|طور|اكتبلي|اعمللي|جهزلي|راجعلي|حلللي|اختبرلي/i.test(request);
 }
 
 function detectLeadershipRecipient(prompt: string, senderId: string): "chief_sayed" | "secretary_sarah" | null {
   const request = extractLatestUserRequest(prompt);
-  const handoffVerb = /\\b(message|tell|ask|contact|notify|send a message to)\\b|كلم|بلغ|قول|ابعث|ابعت|ابعتي|ارسلي|تواصل/i;
+  const handoffVerb = /\b(message|tell|ask|contact|notify|send a message to)\b|كلم|بلغ|قول|ابعث|ابعت|ابعتي|ارسلي|تواصل/i;
   if (!handoffVerb.test(request)) return null;
-  if (senderId === "chief_sayed" && /\\bsarah\\b|لسارة|سارة/i.test(request)) return "secretary_sarah";
-  if (senderId === "secretary_sarah" && /\\bsayed\\b|\\bchief_sayed\\b|لسيد|سيد/i.test(request)) return "chief_sayed";
+  if (senderId === "chief_sayed" && /\bsarah\b|لسارة|سارة/i.test(request)) return "secretary_sarah";
+  if (senderId === "secretary_sarah" && /\bsayed\b|\bchief_sayed\b|لسيد|سيد/i.test(request)) return "chief_sayed";
   return null;
 }
 
