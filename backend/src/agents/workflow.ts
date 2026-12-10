@@ -68,7 +68,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
           "User task:\n" + taskPrompt
         ].join("\n\n");
         const call = async (prompt: string) => {
-          const response = await runAgentForUser(this.env, userId, "chief_sayed", prompt);
+          const response = await runAgentForUser(this.env, userId, "chief_sayed", prompt, false);
           const data = await response.json() as Record<string, unknown>;
           if (!response.ok || typeof data.result !== "string") {
             const message = typeof data.message === "string" ? data.message : typeof data.details === "string" ? data.details : "planning_failed";
@@ -227,7 +227,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
             "Agent: " + item.agentName + " (" + item.agentId + ")\nObjective: " + item.objective + "\nResult:\n" + item.result
           ).join("\n\n")
         ].join("\n\n");
-        const response = await runAgentForUser(this.env, userId, "chief_sayed", synthesisPrompt);
+        const response = await runAgentForUser(this.env, userId, "chief_sayed", synthesisPrompt, false);
         const data = await response.json() as Record<string, unknown>;
         if (!response.ok || typeof data.result !== "string") {
           const message = typeof data.message === "string" ? data.message : typeof data.details === "string" ? data.details : "synthesis_failed";
