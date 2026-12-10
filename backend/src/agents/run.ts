@@ -173,12 +173,12 @@ function roleInstructions(agentId: string, original: string, internalReply = fal
 
 async function callBrain(provider: Brain, key: string, system: string, prompt: string): Promise<{ text: string; model: string }> {
   if (provider === "openai" || provider === "groq") {
-    const model = provider === "openai" ? "gpt-4o-mini" : "openai/gpt-oss-120b";
+    const model = provider === "openai" ? "gpt-6-luna" : "openai/gpt-oss-120b";
     const base = provider === "openai" ? "https://api.openai.com/v1/chat/completions" : "https://api.groq.com/openai/v1/chat/completions";
     const response = await fetch(base, {
       method: "POST",
       headers: { "authorization": "Bearer " + key, "content-type": "application/json" },
-      body: JSON.stringify({ model, temperature: 0.4, max_tokens: 1800,
+      body: JSON.stringify({ model, max_completion_tokens: 1800,
         messages: [{ role: "system", content: system }, { role: "user", content: prompt }] })
     });
     const raw = await response.text();
