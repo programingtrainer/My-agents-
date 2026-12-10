@@ -71,12 +71,21 @@ function enforceGroupCapabilities(prompt: string, original: PlannedStep[], agent
     plan.push({ agentId, objective, parallelGroup: group });
   };
   if (codeTask) {
-    if (!plan.some((step) => hasTool(step.agentId, "github_read") && hasTool(step.agentId, "github_propose_changes"))) {
+    const implementerGroups = ["development", "engineering", "modification", "construction"];
+    const existingImplementer = plan.find((step) => hasTool(step.agentId, "github_read")
+      && hasTool(step.agentId, "github_propose_changes")
+      && implementerGroups.includes(getAgent(step.agentId)?.group || ""));
+    if (existingImplementer) {
+      for (let index = plan.length - 1; index >= 0; index--) {
+        const step = plan[index];
+        if (step.agentId !== existingImplementer.agentId && hasTool(step.agentId, "github_propose_changes")) plan.splice(index, 1);
+      }
+    } else {
       const implementer = agents.find((agent) => agent.enabled && !plan.some((step) => step.agentId === agent.id)
         && agent.allowedTools.includes("github_read") && agent.allowedTools.includes("github_propose_changes")
-        && ["development", "engineering", "modification", "construction"].includes(agent.group));
+        && implementerGroups.includes(agent.group));
       if (implementer) append(implementer.id,
-        "Inspect the repository with github_read and prepare a proposed code change using github_propose_changes. The proposal must remain approval-gated; do not claim it was applied.");
+        "Inspect the repository with github_read and prepare one consolidated proposed code change using github_propose_changes. The proposal must remain approval-gated; do not claim it was applied.");
     }
     if (!plan.some((step) => getAgent(step.agentId)?.group === "inspection" && hasTool(step.agentId, "github_read"))) {
       const reviewer = agents.find((agent) => agent.enabled && !plan.some((step) => step.agentId === agent.id)
