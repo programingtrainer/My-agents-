@@ -36,8 +36,12 @@ function enforceTaskSpecialistCoverage(prompt: string, original: PlanStep[]): Pl
 
   if (codeTask) {
     const implementerGroups = ["development", "engineering", "modification", "construction"];
-    const implementer = plan.find((step) => hasRead(step.agentId) && hasProposal(step.agentId)
-      && implementerGroups.includes(getAgent(step.agentId)?.group || ""));
+    const needsRepoCreation = /create|make|new|إنشاء|انشئ|اعمل|جديد|جديدة/i.test(prompt)
+      && /github|repository|repo|ريبو|مستودع/i.test(prompt);
+    const canImplement = (agentId: string) => hasRead(agentId) && hasProposal(agentId)
+      && implementerGroups.includes(getAgent(agentId)?.group || "")
+      && (!needsRepoCreation || Boolean(getAgent(agentId)?.allowedTools.includes("github_create_repository")));
+    const implementer = plan.find((step) => canImplement(step.agentId));
     if (implementer) {
       for (let index = plan.length - 1; index >= 0; index--) {
         const step = plan[index];
@@ -46,10 +50,10 @@ function enforceTaskSpecialistCoverage(prompt: string, original: PlanStep[]): Pl
     }
     if (!implementer) {
       const candidate = AGENTS.find((agent) => agent.enabled && !plan.some((step) => step.agentId === agent.id)
-        && agent.allowedTools.includes("github_read") && agent.allowedTools.includes("github_propose_changes")
-        && ["development", "engineering", "modification", "construction"].includes(agent.group));
-      if (candidate) append(candidate.id,
-        "Inspect the repository with github_read, then prepare a complete approval-gated change proposal with github_propose_changes. Do not claim the changes were applied.");
+        && canImplement(agent.id));
+      if (candidate) append(candidate.id, needsRepoCreation
+        ? "Create the requested GitHub repository with github_create_repository, upload the supplied starter files, then verify the repository and uploaded file listing with github_read. Do not claim success without tool confirmation."
+        : "Inspect the repository with github_read, then prepare a complete approval-gated change proposal with github_propose_changes. Do not claim the changes were applied.");
     }
     const reviewer = AGENTS.find((agent) => agent.enabled && !plan.some((step) => step.agentId === agent.id)
       && agent.allowedTools.includes("github_read") && agent.group === "inspection");
