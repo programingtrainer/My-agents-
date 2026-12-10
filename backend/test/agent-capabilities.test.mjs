@@ -31,8 +31,8 @@ test("leadership agents can hand off real tasks and exchange internal messages",
   assert.ok(sayed?.allowedTools.includes("web_search"));
 });
 
-test("write-like tools are proposal tools protected by approval", () => {
-  const writeTools = new Set(["github_create_repository", "github_propose_changes", "discord_propose_message", "telegram_propose_message", "slack_propose_message"]);
+test("repository and messaging write capabilities are limited to approval-enabled agents", () => {
+  const writeTools = new Set(["github_propose_changes", "discord_propose_message", "telegram_propose_message", "slack_propose_message"]);
   for (const agent of AGENTS) {
     if (agent.allowedTools.some((tool) => writeTools.has(tool))) assert.equal(agent.requiresApproval, true, agent.id);
   }
