@@ -16,6 +16,46 @@ type AgentResult = { agentId: string; agentName: string; objective: string; resu
 const transientStatuses = new Set([408, 425, 429, 500, 502, 503, 504]);
 const retryConfig = { retries: { limit: 1, delay: "2 seconds" as const, backoff: "exponential" as const }, timeout: "5 minutes" as const };
 
+function enforceTaskSpecialistCoverage(prompt: string, original: PlanStep[]): PlanStep[] {
+  const plan = [...original];
+  const githubTask = /github|repository|repo\\b|pull request|commit|branch|source code|\\bfile\\b/i.test(prompt);
+  const codeTask = /code|bug|fix|debug|implement|build|refactor|android|backend|frontend/i.test(prompt);
+  if (!githubTask) return plan;
+
+  const hasRead = (agentId: string) => Boolean(getAgent(agentId)?.allowedTools.includes("github_read"));
+  const hasProposal = (agentId: string) => Boolean(getAgent(agentId)?.allowedTools.includes("github_propose_changes"));
+  const append = (agentId: string, objective: string) => {
+    if (plan.some((step) => step.agentId === agentId)) return;
+    const counts = new Map<number, number>();
+    for (const step of plan) counts.set(step.parallelGroup, (counts.get(step.parallelGroup) || 0) + 1);
+    const lastGroup = Math.max(0, ...plan.map((step) => step.parallelGroup));
+    const targetGroup = (counts.get(lastGroup) || 0) < 4 ? lastGroup : lastGroup < 3 ? lastGroup + 1 : -1;
+    if (targetGroup < 0 || plan.length >= 12) return;
+    plan.push({ agentId, objective, parallelGroup: targetGroup });
+  };
+
+  if (codeTask) {
+    const implementer = plan.find((step) => hasRead(step.agentId) && hasProposal(step.agentId));
+    if (!implementer) {
+      const candidate = AGENTS.find((agent) => agent.enabled && !plan.some((step) => step.agentId === agent.id)
+        && agent.allowedTools.includes("github_read") && agent.allowedTools.includes("github_propose_changes")
+        && ["development", "engineering", "modification", "construction"].includes(agent.group));
+      if (candidate) append(candidate.id,
+        "Inspect the repository with github_read, then prepare a complete approval-gated change proposal with github_propose_changes. Do not claim the changes were applied.");
+    }
+    const reviewer = AGENTS.find((agent) => agent.enabled && !plan.some((step) => step.agentId === agent.id)
+      && agent.allowedTools.includes("github_read") && agent.group === "inspection");
+    if (reviewer) append(reviewer.id,
+      "Independently review the proposed repository changes for correctness, security, missing files, and test coverage using github_read. Report unresolved issues; do not apply changes.");
+  } else if (!plan.some((step) => hasRead(step.agentId))) {
+    const reader = AGENTS.find((agent) => agent.enabled && !plan.some((step) => step.agentId === agent.id)
+      && agent.allowedTools.includes("github_read"));
+    if (reader) append(reader.id,
+      "Inspect the authorized repository with github_read and report concrete findings and relevant file paths.");
+  }
+  return plan;
+}
+
 export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
   async run(event: WorkflowEvent<TaskWorkflowParams>, step: WorkflowStep): Promise<{ taskId: string; status: string }> {
     const { taskId, userId } = event.payload;
@@ -50,7 +90,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
         const persisted = await this.env.DB?.prepare("SELECT plan_json FROM agent_tasks WHERE id = ? AND user_id = ?")
           .bind(taskId, userId).first<{ plan_json: string | null }>();
         if (persisted?.plan_json) {
-          try { return validateAgentPlan(JSON.parse(persisted.plan_json), new Set(AGENTS.filter((agent) => agent.enabled && !["chief_sayed", "secretary_sarah"].includes(agent.id)).map((agent) => agent.id))); } catch { /* regenerate invalid stored plan */ }
+          try { return enforceTaskSpecialistCoverage(taskPrompt, validateAgentPlan(JSON.parse(persisted.plan_json), new Set(AGENTS.filter((agent) => agent.enabled && !["chief_sayed", "secretary_sarah"].includes(agent.id)).map((agent) => agent.id)))); } catch { /* regenerate invalid stored plan */ }
         }
         const catalog = AGENTS.filter((agent) => agent.enabled && !["chief_sayed", "secretary_sarah"].includes(agent.id))
           .map((agent) => ({ id: agent.id, group: agent.group, tools: agent.allowedTools }));
@@ -79,7 +119,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
         };
         const first = await call(planningPrompt);
         try {
-          const valid = parseAgentPlanText(first, new Set(catalog.map((agent) => agent.id)));
+          const valid = enforceTaskSpecialistCoverage(taskPrompt, parseAgentPlanText(first, new Set(catalog.map((agent) => agent.id))));
           await this.env.DB?.prepare("UPDATE agent_tasks SET plan_json = ?, status = 'running', updated_at = ? WHERE id = ? AND user_id = ?")
             .bind(JSON.stringify(valid), new Date().toISOString(), taskId, userId).run();
           return valid;
@@ -95,7 +135,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
           let valid: PlanStep[];
           try {
             const repaired = await call(repairPrompt);
-            valid = parseAgentPlanText(repaired, new Set(catalog.map((agent) => agent.id)));
+            valid = enforceTaskSpecialistCoverage(taskPrompt, parseAgentPlanText(repaired, new Set(catalog.map((agent) => agent.id))));
           } catch {
             const githubTask = /github|repository|repo\b|pull request|commit|branch|source code|\bfile\b/i.test(taskPrompt);
             const codeTask = /code|bug|fix|debug|implement|build|refactor|android|backend|frontend/i.test(taskPrompt);
@@ -114,7 +154,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
               agent.enabled && !["chief_sayed", "secretary_sarah"].includes(agent.id)
                 && (!githubTask || agent.allowedTools.includes("github_read"))
             );
-            valid = candidates.slice(0, Math.min(3, candidates.length)).map((agent) => ({
+            valid = enforceTaskSpecialistCoverage(taskPrompt, candidates.slice(0, Math.min(3, candidates.length)).map((agent) => ({
               agentId: agent.id,
               objective: githubTask && codeTask
                 ? "Inspect the relevant repository context with github_read, identify the exact files and changes needed, then prepare a proposed patch with github_propose_changes. The proposal must remain pending user approval; do not claim it was applied."
@@ -122,7 +162,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
                   ? "Inspect the relevant repository context with the granted read-only GitHub capability, then report concrete findings and blockers."
                   : "Analyze the user's task from your specialty and return concrete findings, a deliverable, and unresolved blockers.",
               parallelGroup: 0
-            }));
+            })));
           }
           await this.env.DB?.prepare("UPDATE agent_tasks SET plan_json = ?, status = 'running', updated_at = ? WHERE id = ? AND user_id = ?")
             .bind(JSON.stringify(valid), new Date().toISOString(), taskId, userId).run();
