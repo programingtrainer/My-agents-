@@ -526,7 +526,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       message: "No usable OpenAI, Gemini, or Groq key is saved. Add and validate at least one AI provider in API Center."
     }, 409);
   }
-  const { provider, key } = brain;
+  const { provider, key, model } = brain;
 
   try {
     const baseSystem = roleInstructions(agent.id, agent.instructions, false, allowLeadershipOrchestration);
