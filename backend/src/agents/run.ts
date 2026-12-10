@@ -11,6 +11,41 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
 
+type ResolvedBrain = { provider: Brain; key: string };
+
+async function resolveUserBrain(env: Env, userId: string, agentId: string): Promise<ResolvedBrain | null> {
+  if (!env.DB || !env.USER_KEYS_ENCRYPTION_KEY) return null;
+  const [preferences, credentials] = await Promise.all([
+    env.DB.prepare(
+      "SELECT agent_id, provider FROM user_router_preferences WHERE user_id = ? AND agent_id IN ('*', ?)"
+    ).bind(userId, agentId).all<{ agent_id: string; provider: string }>(),
+    env.DB.prepare(
+      "SELECT provider, encrypted_key, iv FROM user_integrations WHERE user_id = ? AND provider IN ('openai','gemini','groq')"
+    ).bind(userId).all<{ provider: string; encrypted_key: string; iv: string }>()
+  ]);
+  const preferredAgent = preferences.results?.find((row) => row.agent_id === agentId)?.provider;
+  const preferredGlobal = preferences.results?.find((row) => row.agent_id === "*")?.provider;
+  const saved = new Map((credentials.results || []).map((row) => [row.provider, row]));
+  const order = [...new Set([preferredAgent, preferredGlobal, "openai", "gemini", "groq"]
+    .filter((provider): provider is string => typeof provider === "string" && brains.has(provider as Brain)))];
+  for (const providerName of order) {
+    const credential = saved.get(providerName);
+    if (!credential) continue;
+    try {
+      const key = await decryptProviderKey(
+        credential.encrypted_key, credential.iv, userId, providerName as Brain, env.USER_KEYS_ENCRYPTION_KEY
+      );
+      return { provider: providerName as Brain, key };
+    } catch (error) {
+      console.warn("Could not decrypt a configured AI provider key", {
+        provider: providerName,
+        reason: error instanceof Error ? error.message.slice(0, 80) : "unknown_error"
+      });
+    }
+  }
+  return null;
+}
+
 type ToolAuditStatus = "succeeded" | "failed" | "denied";
 
 async function recordToolRun(
@@ -402,18 +437,9 @@ async function executeLeadershipMessage(
   const sender = getAgent(fromAgentId);
   const recipient = getAgent(to);
   if (!sender || !recipient || !recipient.enabled) throw new Error("agent_unavailable");
-  const prefs = await env.DB.prepare(
-    "SELECT agent_id, provider FROM user_router_preferences WHERE user_id = ? AND agent_id IN ('*', ?)"
-  ).bind(userId, recipient.id).all<{ agent_id: string; provider: string }>();
-  const selected = prefs.results?.find((row) => row.agent_id === recipient.id)?.provider
-    || prefs.results?.find((row) => row.agent_id === "*")?.provider || "openai";
-  if (!brains.has(selected as Brain)) throw new Error("unsupported_recipient_brain");
-  const provider = selected as Brain;
-  const credential = await env.DB.prepare(
-    "SELECT encrypted_key, iv FROM user_integrations WHERE user_id = ? AND provider = ?"
-  ).bind(userId, provider).first<{ encrypted_key: string; iv: string }>();
-  if (!credential) throw new Error("missing_recipient_brain_key");
-  const key = await decryptProviderKey(credential.encrypted_key, credential.iv, userId, provider, env.USER_KEYS_ENCRYPTION_KEY);
+  const brain = await resolveUserBrain(env, userId, recipient.id);
+  if (!brain) throw new Error("missing_recipient_brain_key");
+  const { provider, key } = brain;
   const [memory, lessons] = await Promise.all([
     retrieveAgentMemory(env, userId, recipient.id, recipient.group, message),
     retrieveAgentLessons(env, userId, recipient.id, recipient.group, message)
@@ -463,24 +489,17 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
   const agent = getAgent(agentId);
   if (!agent || !agent.enabled) return json({ error: "Agent is unavailable" }, 404);
   if (!prompt.trim() || prompt.length > 12000) return json({ error: "Enter a task between 1 and 12000 characters" }, 400);
-  const rows = await env.DB.prepare(
-    "SELECT agent_id, provider FROM user_router_preferences WHERE user_id = ? AND agent_id IN ('*', ?)"
-  ).bind(userId, agent.id).all<{ agent_id: string; provider: string }>();
-  const selected = rows.results?.find((row) => row.agent_id === agent.id)?.provider
-    || rows.results?.find((row) => row.agent_id === "*")?.provider
-    || "openai";
-  if (!brains.has(selected as Brain)) return json({ error: "The selected AI brain is not supported" }, 400);
-  const provider = selected as Brain;
-
-  const credential = await env.DB.prepare(
-    "SELECT encrypted_key, iv FROM user_integrations WHERE user_id = ? AND provider = ?"
-  ).bind(userId, provider).first<{ encrypted_key: string; iv: string }>();
-  if (!credential) {
-    return json({ error: "missing_brain_key", provider, message: "Add this AI provider's API key in API Center before running this agent." }, 409);
+  const brain = await resolveUserBrain(env, userId, agent.id);
+  if (!brain) {
+    return json({
+      error: "missing_brain_key",
+      provider: "auto",
+      message: "No usable OpenAI, Gemini, or Groq key is saved. Add and validate at least one AI provider in API Center."
+    }, 409);
   }
+  const { provider, key } = brain;
 
   try {
-    const key = await decryptProviderKey(credential.encrypted_key, credential.iv, userId, provider, env.USER_KEYS_ENCRYPTION_KEY);
     const baseSystem = roleInstructions(agent.id, agent.instructions, false, allowLeadershipOrchestration);
     const [remembered, lessons] = await Promise.all([
       retrieveAgentMemory(env, userId, agent.id, agent.group, prompt.trim()),
