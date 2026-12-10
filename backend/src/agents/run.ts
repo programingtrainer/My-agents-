@@ -501,7 +501,7 @@ function extractLatestUserRequest(prompt: string): string {
 function isExplicitExecutionRequest(prompt: string): boolean {
   const request = extractLatestUserRequest(prompt);
   const normalized = request.toLowerCase().trim();
-  if (!normalized || /^(how|what|why|where|when|who|can you explain|could you explain|explain|tell me about|ازاي|إزاي|كيف|ما هو|ما هي|اشرح|يعني ايه|يعني إيه|عاوزك تشرح|عايزك تشرح|عاوزك توضح|عايزك توضح)/i.test(normalized)) return false;
+  if (!normalized || /^(how|what|why|where|when|who|can you explain|could you explain|explain|tell me about|ازاي|إزاي|كيف|ما هو|ما هي|اشرح|يعني ايه|يعني إيه|عاوزك تشرح|عايزك تشرح|عاوزك توضح|عايزك توضح|اعمل ايه|أعمل إيه|ممكن اعمل ايه|ممكن أعمل إيه)/i.test(normalized)) return false;
   return /\b(build|implement|fix|debug|develop|create|write|update|refactor|test|review this (code|repo|repository)|analyze this (repo|repository)|make me|prepare)\b|\b(i need you to|please build|please fix|please create|can you build|can you create|can you fix)\b|(?:عاوزك|عايزك|محتاجك)\s*(?:تنفذ|تعمل|تصلح|تظبط|تبني|تنشئ|تطور|تكتب|تجهز|تراجع|تحلل|تختبر)|نفذ|اعمل|صلح|ظبط|ابني|ابنِ|انشئ|أنشئ|طور|اكتبلي|اعمللي|جهزلي|راجعلي|حلللي|اختبرلي/i.test(request);
 }
 
@@ -553,10 +553,10 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       const recipientId = detectLeadershipRecipient(prompt, agent.id);
       if (recipientId) {
         const requestText = extractLatestUserRequest(prompt);
-        const handoff = await executeLeadershipMessage(env, userId, agent.id, {
-          to: recipientId,
-          message: requestText
-        });
+        const handoffStartedAt = Date.now();
+        const handoffArgs = { to: recipientId, message: requestText };
+        const handoff = await executeLeadershipMessage(env, userId, agent.id, handoffArgs);
+        await recordToolRun(env, userId, agent.id, "message_agent", "succeeded", handoffArgs, handoffStartedAt, handoff);
         const recipientName = recipientId === "chief_sayed" ? "سيد" : "سارة";
         return json({
           ok: true,
