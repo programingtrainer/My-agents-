@@ -5,6 +5,45 @@ import { parseDiscordWebhookUrl } from "../security/discord-webhook";
 import { isTelegramBotToken } from "../security/telegram-bot";
 import { isSlackBotToken } from "../security/slack";
 
+export type ProviderValidationPhase = "decrypt" | "provider_request";
+
+export function classifyProviderValidationFailure(
+  error: unknown,
+  phase: ProviderValidationPhase
+): { code: string; message: string; status: number } {
+  const errorName = error instanceof Error ? error.name : "UnknownError";
+  const errorMessage = error instanceof Error ? error.message : "";
+
+  if (phase === "decrypt") {
+    if (errorMessage.includes("USER_KEYS_ENCRYPTION_KEY")) {
+      return {
+        code: "encryption_configuration_error",
+        message: "The server's secure integration storage configuration is invalid. Contact the app administrator.",
+        status: 503
+      };
+    }
+    return {
+      code: "credential_decryption_failed",
+      message: "The saved credential could not be decrypted. Save this provider key again, then retry validation.",
+      status: 500
+    };
+  }
+
+  if (errorName === "TimeoutError" || errorName === "AbortError") {
+    return {
+      code: "provider_timeout",
+      message: "The provider did not respond before the validation timeout. Retry in a moment.",
+      status: 504
+    };
+  }
+
+  return {
+    code: "provider_network_error",
+    message: "The Worker could not establish a connection to the provider. The credential has not been confirmed as invalid.",
+    status: 502
+  };
+}
+
 const providers = new Set<ProviderId>([
   "openai", "gemini", "groq", "github", "cloudflare", "huggingface",
   "telegram", "discord", "slack", "notion", "supabase", "firebase",
@@ -55,6 +94,7 @@ export async function handleUserProviderKeys(
       }
     };
 
+    let validationPhase: "decrypt" | "provider_request" = "decrypt";
     try {
       const key = await decryptProviderKey(
         credential.encrypted_key, credential.iv, user.id, provider, env.USER_KEYS_ENCRYPTION_KEY
@@ -102,6 +142,7 @@ export async function handleUserProviderKeys(
         headers = { "x-goog-api-key": key };
       }
 
+      validationPhase = "provider_request";
       const response = await fetch(endpoint, {
         method: provider === "slack" ? "POST" : "GET",
         headers,
@@ -194,14 +235,23 @@ export async function handleUserProviderKeys(
       }, 502);
     } catch (error) {
       await persistValidation("unavailable");
-      const code = error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network_error";
+      const failure = classifyProviderValidationFailure(error, validationPhase);
+      // Never log or return the credential, request headers, or provider response body.
+      console.warn("Provider credential validation failed", {
+        provider,
+        phase: validationPhase,
+        code: failure.code,
+        errorName: error instanceof Error ? error.name : "UnknownError"
+      });
       return json({
         ok: false,
         provider,
-        validation: code,
+        validation: "unavailable",
+        errorCode: failure.code,
+        details: "phase=" + validationPhase,
         validatedAt: new Date().toISOString(),
-        message: "Could not reach the provider to validate this credential."
-      }, 502);
+        message: failure.message
+      }, failure.status);
     }
   }
 
