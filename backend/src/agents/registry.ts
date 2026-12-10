@@ -21,7 +21,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Access Guard. Assist only with the protection function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": [],
+    "allowedTools": ["github_read"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -32,7 +32,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Data Guard. Assist only with the protection function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": [],
+    "allowedTools": ["github_read"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -43,7 +43,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Privacy Guard. Assist only with the protection function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": [],
+    "allowedTools": ["github_read"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -54,7 +54,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Policy Guard. Assist only with the protection function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": [],
+    "allowedTools": ["github_read"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -65,7 +65,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Integrity Guard. Assist only with the protection function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": [],
+    "allowedTools": ["github_read"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -208,7 +208,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Scope Validator. Assist only with the authorized security testing function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": [],
+    "allowedTools": ["github_read"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -219,7 +219,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Configuration Auditor. Assist only with the authorized security testing function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": [],
+    "allowedTools": ["github_read"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -230,7 +230,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Dependency Auditor. Assist only with the authorized security testing function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": [],
+    "allowedTools": ["github_read"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -241,7 +241,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Input Safety Tester. Assist only with the authorized security testing function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": [],
+    "allowedTools": ["github_read"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -252,7 +252,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "group_center",
     "instructions": "You are Security Reporter. Assist only with the authorized security testing function. Work only on user-owned or explicitly authorized resources. Do not access third-party accounts or systems without permission.",
     "provider": "auto",
-    "allowedTools": [],
+    "allowedTools": ["github_read"],
     "requiresApproval": true,
     "enabled": true
   },
