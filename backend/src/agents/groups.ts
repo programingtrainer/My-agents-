@@ -23,13 +23,34 @@ function buildFallbackPlan(prompt: string, agents: typeof AGENTS): PlannedStep[]
   if (githubTask && codeTask) candidates = candidates.filter((agent) => agent.allowedTools.includes("github_propose_changes"));
   candidates.sort((a, b) => preferredGroups.indexOf(a.group) - preferredGroups.indexOf(b.group));
   if (!candidates.length) throw new Error("no_specialist_with_required_capability");
+  if (githubTask && codeTask) {
+    const implementer = candidates.find((agent) => ["development", "engineering", "modification", "construction"].includes(agent.group));
+    if (!implementer) throw new Error("no_specialist_with_required_capability");
+    const reviewer = agents.find((agent) => agent.enabled && agent.id !== implementer.id
+      && agent.group === "inspection" && agent.allowedTools.includes("github_read"));
+    return [
+      {
+        agentId: implementer.id,
+        objective: "Inspect the authorized repository with github_read, identify the exact files and requirements, then prepare one consolidated approval-gated proposal with github_propose_changes. Never claim it was applied.",
+        parallelGroup: 0
+      },
+      ...(reviewer ? [{
+        agentId: reviewer.id,
+        objective: "Independently review the repository and proposed change for correctness, security, completeness, and test coverage. Report issues; do not create a second proposal.",
+        parallelGroup: 1
+      }] : [])
+    ];
+  }
+  if (githubTask) {
+    return [{
+      agentId: candidates[0].id,
+      objective: "Inspect the authorized repository with github_read and report concrete findings, file paths, and blockers.",
+      parallelGroup: 0
+    }];
+  }
   return candidates.slice(0, Math.min(3, candidates.length)).map((agent) => ({
     agentId: agent.id,
-    objective: githubTask && codeTask
-      ? "Inspect the authorized repository with github_read, identify exact files and requirements, then prepare an approval-gated proposal with github_propose_changes. Never claim it was applied."
-      : githubTask
-        ? "Inspect the authorized repository with github_read and report concrete findings, file paths, and blockers."
-        : "Analyze the request from your specialty and return concrete findings, assumptions, a useful deliverable, and unresolved blockers.",
+    objective: "Analyze the request from your specialty and return concrete findings, assumptions, a useful deliverable, and unresolved blockers.",
     parallelGroup: 0
   }));
 }
