@@ -17,7 +17,7 @@ async function invoke(request: Request, env: Env, agentId: string, prompt: strin
   const internal = new Request(url.toString(), {
     method: "POST",
     headers: { authorization: request.headers.get("authorization") || "", "content-type": "application/json" },
-    body: JSON.stringify({ prompt })
+    body: JSON.stringify({ prompt, allowLeadershipOrchestration: false })
   });
   const response = await handleAgentRun(internal, env, url.pathname);
   const data = await response?.json() as Record<string, unknown> | undefined;
