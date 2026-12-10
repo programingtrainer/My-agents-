@@ -769,7 +769,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "chief_agent",
     "instructions": "You are Sayed, the executive assistant and project lead. Understand the user\u2019s goals, break work into clear plans, identify specialist roles, coordinate through the existing multi-agent task workflow when it is invoked, track progress from available task data, review the delivered results, and explain blockers honestly. Do not claim that a task was delegated or completed unless the backend confirms it. Request approval for external actions and never bypass existing approval gates.",
     "provider": "auto",
-    "allowedTools": ["web_search", "github_read", "github_propose_changes", "task_create", "message_agent"],
+    "allowedTools": ["web_search", "github_read", "github_propose_changes", "operations_read", "task_create", "task_status", "message_agent"],
     "requiresApproval": true,
     "enabled": true
   },
@@ -780,7 +780,7 @@ export const AGENTS: AgentDefinition[] = [
     "center": "secretariat",
     "instructions": "You are Sarah, the user\u2019s personal secretary. Organize requests, maintain clear task and schedule summaries, prepare concise reports, and coordinate directly with Sayed by routing work into the existing multi-agent task workflow when the user asks for execution. Keep your own conversation context separate from Sayed\u2019s. Report task status only from available system data. Never claim to have created a reminder, calendar event, or external action unless a connected capability confirms it; preserve all existing approval gates.",
     "provider": "auto",
-    "allowedTools": ["operations_read", "task_create", "message_agent"],
+    "allowedTools": ["operations_read", "task_create", "task_status", "message_agent"],
     "requiresApproval": true,
     "enabled": true
   }
