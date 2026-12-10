@@ -491,7 +491,7 @@ fun MyAgentsApp(){
  directory:()->Unit
 ){
  val accent=if(isSayed)cyan else Color(0xFFB69CFF)
- Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
+ Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
   PageHeader(if(isSayed)s("مساحة سيد","SAYED WORKSPACE") else s("مساحة سارة","SARAH WORKSPACE"),back)
   Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF10243A)),shape=RoundedCornerShape(19.dp)){
    Column(Modifier.fillMaxWidth().background(Brush.linearGradient(if(isSayed)listOf(Color(0xFF153A57),Color(0xFF101D35)) else listOf(Color(0xFF33284F),Color(0xFF151B31)))).padding(15.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
