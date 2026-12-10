@@ -34,6 +34,45 @@ function buildFallbackPlan(prompt: string, agents: typeof AGENTS): PlannedStep[]
   }));
 }
 
+function enforceGroupCapabilities(prompt: string, original: PlannedStep[], agents: typeof AGENTS): PlannedStep[] {
+  const plan = [...original];
+  const githubTask = /github|repository|repo\b|pull request|commit|branch|source code|\bfile\b/i.test(prompt);
+  const codeTask = /code|bug|fix|debug|implement|build|refactor|android|backend|frontend/i.test(prompt);
+  if (!githubTask) return plan;
+  const hasTool = (id: string, tool: string) => Boolean(getAgent(id)?.allowedTools.includes(tool));
+  const append = (agentId: string, objective: string) => {
+    if (plan.some((step) => step.agentId === agentId) || plan.length >= 12) return;
+    const counts = new Map<number, number>();
+    for (const step of plan) counts.set(step.parallelGroup, (counts.get(step.parallelGroup) || 0) + 1);
+    const last = Math.max(0, ...plan.map((step) => step.parallelGroup));
+    const group = last < 3 ? last + 1 : (counts.get(last) || 0) < 4 ? last : -1;
+    if (group < 0) return;
+    plan.push({ agentId, objective, parallelGroup: group });
+  };
+  if (codeTask) {
+    if (!plan.some((step) => hasTool(step.agentId, "github_read") && hasTool(step.agentId, "github_propose_changes"))) {
+      const implementer = agents.find((agent) => agent.enabled && !plan.some((step) => step.agentId === agent.id)
+        && agent.allowedTools.includes("github_read") && agent.allowedTools.includes("github_propose_changes")
+        && ["development", "engineering", "modification", "construction"].includes(agent.group));
+      if (implementer) append(implementer.id,
+        "Inspect the repository with github_read and prepare a proposed code change using github_propose_changes. The proposal must remain approval-gated; do not claim it was applied.");
+    }
+    if (!plan.some((step) => getAgent(step.agentId)?.group === "inspection" && hasTool(step.agentId, "github_read"))) {
+      const reviewer = agents.find((agent) => agent.enabled && !plan.some((step) => step.agentId === agent.id)
+        && agent.group === "inspection" && agent.allowedTools.includes("github_read"));
+      if (reviewer) append(reviewer.id,
+        "Independently review the repository and proposed changes with github_read. Check correctness, security, completeness, and test coverage.");
+    }
+  } else if (!plan.some((step) => hasTool(step.agentId, "github_read"))) {
+    const reader = agents.find((agent) => agent.enabled && !plan.some((step) => step.agentId === agent.id)
+      && agent.allowedTools.includes("github_read"));
+    if (reader) append(reader.id, "Inspect the authorized repository with github_read and report concrete findings.");
+  }
+  if (!plan.some((step) => hasTool(step.agentId, "github_read"))) throw new Error("no_group_specialist_with_github_read");
+  if (codeTask && !plan.some((step) => hasTool(step.agentId, "github_propose_changes"))) throw new Error("no_group_specialist_with_github_propose_changes");
+  return plan;
+}
+
 async function invoke(request: Request, env: Env, agentId: string, prompt: string): Promise<string> {
   const url = new URL(request.url);
   url.pathname = "/v1/agents/" + agentId + "/run";
@@ -149,7 +188,7 @@ export async function handleAgentGroups(request: Request, env: Env, pathname: st
     try {
       const planText = await invoke(request, env, "chief_sayed", planning);
       try {
-        plan = parseAgentPlanText(planText, new Set(groupAgents.map((agent) => agent.id)));
+        plan = enforceGroupCapabilities(prompt, parseAgentPlanText(planText, new Set(groupAgents.map((agent) => agent.id))), groupAgents);
       } catch (firstError) {
         const repairPrompt = [
           "Your previous planner response did not pass strict JSON/schema validation.",
@@ -161,7 +200,7 @@ export async function handleAgentGroups(request: Request, env: Env, pathname: st
         ].join("\n\n");
         try {
           const repairedText = await invoke(request, env, "chief_sayed", repairPrompt);
-          plan = parseAgentPlanText(repairedText, new Set(groupAgents.map((agent) => agent.id)));
+          plan = enforceGroupCapabilities(prompt, parseAgentPlanText(repairedText, new Set(groupAgents.map((agent) => agent.id))), groupAgents);
         } catch {
           plan = buildFallbackPlan(prompt, groupAgents);
         }
