@@ -99,15 +99,20 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
           } catch {
             const githubTask = /github|repository|repo\b|pull request|commit|branch|source code|\bfile\b/i.test(taskPrompt);
             const codeTask = /code|bug|fix|debug|implement|build|refactor|android|backend|frontend/i.test(taskPrompt);
+            const preferredGroups = codeTask || githubTask
+              ? ["development", "engineering", "modification", "inspection", "construction"]
+              : ["information", "innovation", "engineering", "inspection", "development"];
             let candidates = AGENTS.filter((agent) =>
               agent.enabled && !["chief_sayed", "secretary_sarah"].includes(agent.id)
+                && preferredGroups.includes(agent.group)
             );
             if (githubTask) candidates = candidates.filter((agent) => agent.allowedTools.includes("github_read"));
-            else if (codeTask) candidates = candidates.filter((agent) =>
-              ["development", "engineering", "inspection", "modification", "construction"].includes(agent.group)
+            candidates.sort((left, right) =>
+              preferredGroups.indexOf(left.group) - preferredGroups.indexOf(right.group)
             );
             if (!candidates.length) candidates = AGENTS.filter((agent) =>
               agent.enabled && !["chief_sayed", "secretary_sarah"].includes(agent.id)
+                && (!githubTask || agent.allowedTools.includes("github_read"))
             );
             valid = candidates.slice(0, Math.min(3, candidates.length)).map((agent) => ({
               agentId: agent.id,
