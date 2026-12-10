@@ -35,7 +35,15 @@ function enforceTaskSpecialistCoverage(prompt: string, original: PlanStep[]): Pl
   };
 
   if (codeTask) {
-    const implementer = plan.find((step) => hasRead(step.agentId) && hasProposal(step.agentId));
+    const implementerGroups = ["development", "engineering", "modification", "construction"];
+    const implementer = plan.find((step) => hasRead(step.agentId) && hasProposal(step.agentId)
+      && implementerGroups.includes(getAgent(step.agentId)?.group || ""));
+    if (implementer) {
+      for (let index = plan.length - 1; index >= 0; index--) {
+        const step = plan[index];
+        if (step.agentId !== implementer.agentId && hasProposal(step.agentId)) plan.splice(index, 1);
+      }
+    }
     if (!implementer) {
       const candidate = AGENTS.find((agent) => agent.enabled && !plan.some((step) => step.agentId === agent.id)
         && agent.allowedTools.includes("github_read") && agent.allowedTools.includes("github_propose_changes")
