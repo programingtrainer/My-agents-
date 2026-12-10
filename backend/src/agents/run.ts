@@ -2,7 +2,7 @@ import type { Env } from "../index";
 import { requireUser } from "../auth/routes";
 import { AGENTS, getAgent } from "./registry";
 import { decryptProviderKey } from "../security/provider-keys";
-import { isAllowedOpenAIModel } from "../providers/router";
+import { isAllowedOpenAIModel } from "../providers/model-catalog";
 import { retrieveAgentMemory, retrieveAgentLessons } from "./memory";
 import { detectLeadershipRecipient, extractLatestUserRequest, isExplicitExecutionRequest } from "./intent";
 import { createDiscordApproval, createGitHubApproval, createSlackApproval, createTelegramApproval } from "../github/approvals";
