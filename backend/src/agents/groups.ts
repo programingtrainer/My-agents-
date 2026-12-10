@@ -202,7 +202,7 @@ export async function handleAgentGroups(request: Request, env: Env, pathname: st
           const repairedText = await invoke(request, env, "chief_sayed", repairPrompt);
           plan = enforceGroupCapabilities(prompt, parseAgentPlanText(repairedText, new Set(groupAgents.map((agent) => agent.id))), groupAgents);
         } catch {
-          plan = buildFallbackPlan(prompt, groupAgents);
+          plan = enforceGroupCapabilities(prompt, buildFallbackPlan(prompt, groupAgents), groupAgents);
         }
       }
     } catch {
