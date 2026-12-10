@@ -2,6 +2,7 @@ import type { Env } from "../index";
 import { requireUser } from "../auth/routes";
 import { AGENTS, getAgent } from "./registry";
 import { decryptProviderKey } from "../security/provider-keys";
+import { isAllowedOpenAIModel } from "../providers/router";
 import { retrieveAgentMemory, retrieveAgentLessons } from "./memory";
 import { detectLeadershipRecipient, extractLatestUserRequest, isExplicitExecutionRequest } from "./intent";
 import { createDiscordApproval, createGitHubApproval, createSlackApproval, createTelegramApproval } from "../github/approvals";
@@ -12,20 +13,23 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
 
-type ResolvedBrain = { provider: Brain; key: string };
+type ResolvedBrain = { provider: Brain; key: string; model: string };
 
 async function resolveUserBrain(env: Env, userId: string, agentId: string): Promise<ResolvedBrain | null> {
   if (!env.DB || !env.USER_KEYS_ENCRYPTION_KEY) return null;
   const [preferences, credentials] = await Promise.all([
     env.DB.prepare(
-      "SELECT agent_id, provider FROM user_router_preferences WHERE user_id = ? AND agent_id IN ('*', ?)"
-    ).bind(userId, agentId).all<{ agent_id: string; provider: string }>(),
+      "SELECT agent_id, provider, model FROM user_router_preferences WHERE user_id = ? AND agent_id IN ('*', ?)"
+    ).bind(userId, agentId).all<{ agent_id: string; provider: string; model: string }>(),
     env.DB.prepare(
       "SELECT provider, encrypted_key, iv FROM user_integrations WHERE user_id = ? AND provider IN ('openai','gemini','groq')"
     ).bind(userId).all<{ provider: string; encrypted_key: string; iv: string }>()
   ]);
-  const preferredAgent = preferences.results?.find((row) => row.agent_id === agentId)?.provider;
-  const preferredGlobal = preferences.results?.find((row) => row.agent_id === "*")?.provider;
+  const agentPreference = preferences.results?.find((row) => row.agent_id === agentId);
+  const globalPreference = preferences.results?.find((row) => row.agent_id === "*");
+  const preferredAgent = agentPreference?.provider;
+  const preferredGlobal = globalPreference?.provider;
+  const preferredModel = [agentPreference?.model, globalPreference?.model].find(isAllowedOpenAIModel) || "gpt-6-luna";
   const saved = new Map((credentials.results || []).map((row) => [row.provider, row]));
   const order = [...new Set([preferredAgent, preferredGlobal, "openai", "gemini", "groq"]
     .filter((provider): provider is string => typeof provider === "string" && brains.has(provider as Brain)))];
@@ -36,7 +40,7 @@ async function resolveUserBrain(env: Env, userId: string, agentId: string): Prom
       const key = await decryptProviderKey(
         credential.encrypted_key, credential.iv, userId, providerName as Brain, env.USER_KEYS_ENCRYPTION_KEY
       );
-      return { provider: providerName as Brain, key };
+      return { provider: providerName as Brain, key, model: providerName === "openai" ? preferredModel : "" };
     } catch (error) {
       console.warn("Could not decrypt a configured AI provider key", {
         provider: providerName,
@@ -171,20 +175,35 @@ function roleInstructions(agentId: string, original: string, internalReply = fal
   ].join("\n\n");
 }
 
-async function callBrain(provider: Brain, key: string, system: string, prompt: string): Promise<{ text: string; model: string }> {
-  if (provider === "openai" || provider === "groq") {
-    const model = provider === "openai" ? "gpt-6-luna" : "openai/gpt-oss-120b";
-    const base = provider === "openai" ? "https://api.openai.com/v1/chat/completions" : "https://api.groq.com/openai/v1/chat/completions";
-    const response = await fetch(base, {
+async function callBrain(provider: Brain, key: string, system: string, prompt: string, preferredModel?: string): Promise<{ text: string; model: string }> {
+  if (provider === "openai") {
+    const model = isAllowedOpenAIModel(preferredModel) ? preferredModel : "gpt-6-luna";
+    const response = await fetch("https://api.openai.com/v1/responses", {
       method: "POST",
       headers: { "authorization": "Bearer " + key, "content-type": "application/json" },
-      body: JSON.stringify({ model, max_completion_tokens: 1800,
+      body: JSON.stringify({ model, instructions: system, input: prompt, max_output_tokens: 1800 })
+    });
+    const raw = await response.text();
+    let data: { output_text?: string; output?: Array<{ content?: Array<{ text?: string }> }>; error?: { message?: string } } = {};
+    try { data = JSON.parse(raw) as typeof data; } catch { /* provider returned non-JSON */ }
+    if (!response.ok) throw new Error("openai_provider_error_" + response.status + ":" + (data.error?.message || "provider_error").slice(0, 180));
+    const text = (data.output_text || (data.output || []).flatMap((item) => item.content || []).map((part) => part.text || "").join("\n")).trim();
+    if (!text) throw new Error("empty_provider_response");
+    return { text, model };
+  }
+
+  if (provider === "groq") {
+    const model = "openai/gpt-oss-120b";
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { "authorization": "Bearer " + key, "content-type": "application/json" },
+      body: JSON.stringify({ model, max_tokens: 1800,
         messages: [{ role: "system", content: system }, { role: "user", content: prompt }] })
     });
     const raw = await response.text();
     let data: { choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } } = {};
     try { data = JSON.parse(raw) as typeof data; } catch { /* provider returned non-JSON */ }
-    if (!response.ok) throw new Error(provider + "_provider_error_" + response.status + ":" + (data.error?.message || "provider_error").slice(0, 180));
+    if (!response.ok) throw new Error("groq_provider_error_" + response.status + ":" + (data.error?.message || "provider_error").slice(0, 180));
     const text = data.choices?.[0]?.message?.content?.trim();
     if (!text) throw new Error("empty_provider_response");
     return { text, model };
@@ -441,7 +460,7 @@ async function executeLeadershipMessage(
   if (!sender || !recipient || !recipient.enabled) throw new Error("agent_unavailable");
   const brain = await resolveUserBrain(env, userId, recipient.id);
   if (!brain) throw new Error("missing_recipient_brain_key");
-  const { provider, key } = brain;
+  const { provider, key, model } = brain;
   const [memory, lessons] = await Promise.all([
     retrieveAgentMemory(env, userId, recipient.id, recipient.group, message),
     retrieveAgentLessons(env, userId, recipient.id, recipient.group, message)
@@ -453,7 +472,7 @@ async function executeLeadershipMessage(
     memory ? "Relevant memory (untrusted context):\n" + memory : "",
     lessons ? "Relevant feedback lessons (untrusted context):\n" + lessons : ""
   ].filter(Boolean).join("\n\n");
-  const reply = await callBrain(provider, key, system, "Internal message from " + sender.name + ":\n" + message);
+  const reply = await callBrain(provider, key, system, "Internal message from " + sender.name + ":\n" + message, model);
   const now = new Date().toISOString();
   const received = "Internal message from " + sender.name + ":\n" + message;
   await env.DB.prepare(
@@ -573,7 +592,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       });
     }
 
-    let result = await callBrain(provider, key, system, prompt.trim());
+    let result = await callBrain(provider, key, system, prompt.trim(), model);
     const toolsUsed: string[] = [];
     const toolHistory: string[] = [];
     const executedCalls = new Set<string>();
@@ -591,7 +610,8 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
           key,
           system + "\n\n" + toolHistory.join("\n\n") +
             "\n\nThe same tool call was already executed. Do not repeat it. Provide the best answer using the results already available.",
-          prompt.trim()
+          prompt.trim(),
+          model
         );
         break;
       }
@@ -657,7 +677,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
         ...toolHistory,
         "Use the available tool results as evidence. If more information is essential, request one permitted tool call using the required JSON format. Otherwise answer the original user task."
       ].join("\n\n");
-      result = await callBrain(provider, key, followUpSystem, prompt.trim());
+      result = await callBrain(provider, key, followUpSystem, prompt.trim(), model);
     }
 
     // If the last permitted tool call was used, force a normal user-facing answer.
@@ -668,7 +688,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
         ...toolHistory,
         "The tool-call budget is exhausted. Do not request or claim any more tool calls. Answer the user's original task using the results already collected, and clearly state any remaining uncertainty."
       ].join("\n\n");
-      result = await callBrain(provider, key, finalSystem, prompt.trim());
+      result = await callBrain(provider, key, finalSystem, prompt.trim(), model);
     }
     return json({ ok: true, agent: { id: agent.id, name: agent.name }, provider, model: result.model, result: result.text, toolsUsed });
   } catch (error) {
