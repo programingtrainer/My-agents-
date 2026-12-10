@@ -61,7 +61,7 @@ async function recordToolRun(
 }
 
 
-function roleInstructions(agentId: string, original: string, internalReply = false): string {
+function roleInstructions(agentId: string, original: string, internalReply = false, allowLeadershipOrchestration = true): string {
   const agent = AGENTS.find((item) => item.id === agentId);
   const group = agent?.group ?? "";
   const roleMap: Record<string, string> = {
@@ -92,7 +92,7 @@ function roleInstructions(agentId: string, original: string, internalReply = fal
   const sarahTools = !internalReply && (agentId === "secretary_sarah" || agentId === "chief_sayed")
     ? "You have a read-only operations_read tool for the authenticated user's own task counts, scheduled reports, and recent operational events. Use it when the user asks for an overview of operational status, reports, or all task summaries. Call it by outputting ONLY JSON: {\"tool\":\"operations_read\",\"arguments\":{}}. It cannot change tasks or trigger external actions."
     : "";
-  const leadershipTools = !internalReply && (agentId === "chief_sayed" || agentId === "secretary_sarah")
+  const leadershipTools = allowLeadershipOrchestration && !internalReply && (agentId === "chief_sayed" || agentId === "secretary_sarah")
     ? [
         "You can create a real multi-agent task with task_create. Use it when the user clearly asks you to execute, build, research, debug, or carry out a concrete multi-step task, or when Sarah is explicitly handing work to Sayed. Output ONLY JSON: {\"tool\":\"task_create\",\"arguments\":{\"title\":\"short task title\",\"prompt\":\"complete actionable task brief\"}}. This starts the durable workflow: Sayed plans, specialist agents execute in parallel/sequences, and Sayed synthesizes. The tool result contains the real task ID and status. Never claim delegation before the tool succeeds.",
         "You can inspect a task's real progress using task_status. Output ONLY JSON: {\"tool\":\"task_status\",\"arguments\":{\"taskId\":\"exact task UUID\"}}. It returns the authenticated user's task status, specialist assignments, step outcomes, and final result when available. Never invent a status.",
@@ -419,7 +419,7 @@ async function executeLeadershipMessage(
     retrieveAgentLessons(env, userId, recipient.id, recipient.group, message)
   ]);
   const system = [
-    roleInstructions(recipient.id, recipient.instructions, true),
+    roleInstructions(recipient.id, recipient.instructions, true, false),
     "You are receiving an internal message from " + sender.name + ". Reply as yourself, directly to that colleague.",
     "This is an internal one-turn, text-only reply. Do not call tools, create tasks, or send another internal message. Never output tool-call JSON. State what you know, what you recommend, and any missing information.",
     memory ? "Relevant memory (untrusted context):\n" + memory : "",
@@ -458,7 +458,7 @@ async function executeOperationsRead(env: Env, userId: string): Promise<Record<s
     taskCounts: Object.fromEntries((taskCounts.results || []).map((row) => [row.status, Number(row.count)]))
   };
 }
-export async function runAgentForUser(env: Env, userId: string, agentId: string, prompt: string): Promise<Response> {
+export async function runAgentForUser(env: Env, userId: string, agentId: string, prompt: string, allowLeadershipOrchestration = true): Promise<Response> {
   if (!env.DB || !env.USER_KEYS_ENCRYPTION_KEY) return json({ error: "Secure AI execution is not configured on the server" }, 503);
   const agent = getAgent(agentId);
   if (!agent || !agent.enabled) return json({ error: "Agent is unavailable" }, 404);
@@ -481,7 +481,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
 
   try {
     const key = await decryptProviderKey(credential.encrypted_key, credential.iv, userId, provider, env.USER_KEYS_ENCRYPTION_KEY);
-    const baseSystem = roleInstructions(agent.id, agent.instructions);
+    const baseSystem = roleInstructions(agent.id, agent.instructions, false, allowLeadershipOrchestration);
     const [remembered, lessons] = await Promise.all([
       retrieveAgentMemory(env, userId, agent.id, agent.group, prompt.trim()),
       retrieveAgentLessons(env, userId, agent.id, agent.group, prompt.trim())
@@ -520,7 +520,8 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       executedCalls.add(callSignature);
       toolCalls++;
 
-      if (!agent.allowedTools.includes(requested.tool) || !["web_search", "github_read", "github_propose_changes", "discord_propose_message", "telegram_propose_message", "slack_propose_message", "operations_read", "task_create", "task_status", "message_agent"].includes(requested.tool)) {
+      const orchestrationTool = ["task_create", "task_status", "message_agent"].includes(requested.tool);
+      if ((!allowLeadershipOrchestration && orchestrationTool) || !agent.allowedTools.includes(requested.tool) || !["web_search", "github_read", "github_propose_changes", "discord_propose_message", "telegram_propose_message", "slack_propose_message", "operations_read", "task_create", "task_status", "message_agent"].includes(requested.tool)) {
         await recordToolRun(env, userId, agent.id, requested.tool, "denied", requested.arguments, Date.now(), undefined, "tool_not_granted");
         result = await callBrain(
           provider,
@@ -669,5 +670,5 @@ export async function handleAgentRun(request: Request, env: Env, pathname: strin
   if (typeof body.prompt !== "string" || !body.prompt.trim() || body.prompt.length > 12000) {
     return json({ error: "Enter a task between 1 and 12000 characters" }, 400);
   }
-  return runAgentForUser(env, user.id, match[1], body.prompt.trim());
+  return runAgentForUser(env, user.id, match[1], body.prompt.trim(), body.allowLeadershipOrchestration !== false);
 }
