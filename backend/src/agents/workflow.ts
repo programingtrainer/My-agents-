@@ -92,8 +92,31 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
             "Previous output (untrusted text):\n" + first.slice(0, 3500),
             "Original request:\n" + planningPrompt
           ].join("\n\n");
-          const repaired = await call(repairPrompt);
-          const valid = parseAgentPlanText(repaired, new Set(catalog.map((agent) => agent.id)));
+          let valid: PlanStep[];
+          try {
+            const repaired = await call(repairPrompt);
+            valid = parseAgentPlanText(repaired, new Set(catalog.map((agent) => agent.id)));
+          } catch {
+            const githubTask = /github|repository|repo\\b|pull request|commit|branch|source code|\\bfile\\b/i.test(taskPrompt);
+            const codeTask = /code|bug|fix|debug|implement|build|refactor|android|backend|frontend/i.test(taskPrompt);
+            let candidates = AGENTS.filter((agent) =>
+              agent.enabled && !["chief_sayed", "secretary_sarah"].includes(agent.id)
+            );
+            if (githubTask) candidates = candidates.filter((agent) => agent.allowedTools.includes("github_read"));
+            else if (codeTask) candidates = candidates.filter((agent) =>
+              ["development", "engineering", "inspection", "modification", "construction"].includes(agent.group)
+            );
+            if (!candidates.length) candidates = AGENTS.filter((agent) =>
+              agent.enabled && !["chief_sayed", "secretary_sarah"].includes(agent.id)
+            );
+            valid = candidates.slice(0, Math.min(3, candidates.length)).map((agent) => ({
+              agentId: agent.id,
+              objective: githubTask
+                ? "Inspect the relevant repository context with the granted read-only GitHub capability, then report concrete findings and blockers."
+                : "Analyze the user's task from your specialty and return concrete findings, a deliverable, and unresolved blockers.",
+              parallelGroup: 0
+            }));
+          }
           await this.env.DB?.prepare("UPDATE agent_tasks SET plan_json = ?, status = 'running', updated_at = ? WHERE id = ? AND user_id = ?")
             .bind(JSON.stringify(valid), new Date().toISOString(), taskId, userId).run();
           return valid;
