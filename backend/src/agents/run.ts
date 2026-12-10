@@ -625,7 +625,8 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
           provider,
           key,
           system + "\n\nA tool was requested but is not permitted for this agent. Answer without using tools and do not claim an external lookup was performed.",
-          prompt.trim()
+          prompt.trim(),
+          model
         );
         break;
       }
