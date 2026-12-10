@@ -61,6 +61,11 @@ function enforceTaskSpecialistCoverage(prompt: string, original: PlanStep[]): Pl
     if (reader) append(reader.id,
       "Inspect the authorized repository with github_read and report concrete findings and relevant file paths.");
   }
+  if (!plan.some((step) => hasRead(step.agentId))) throw new Error("no_specialist_with_github_read");
+  if (codeTask && !plan.some((step) => hasRead(step.agentId) && hasProposal(step.agentId)
+    && ["development", "engineering", "modification", "construction"].includes(getAgent(step.agentId)?.group || ""))) {
+    throw new Error("no_specialist_with_github_propose_changes");
+  }
   return plan;
 }
 
