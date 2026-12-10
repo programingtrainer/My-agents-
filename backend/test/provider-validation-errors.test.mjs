@@ -39,3 +39,13 @@ test("provider validation identifies network failures without claiming the key i
   assert.equal(failure.status, 502);
   assert.match(failure.message, /not been confirmed as invalid/);
 });
+
+test("provider validation identifies blocked cross-origin redirects", () => {
+  const failure = classifyProviderValidationFailure(
+    Object.assign(new Error("redirect blocked"), { name: "ProviderRedirectError" }),
+    "provider_request"
+  );
+  assert.equal(failure.code, "provider_redirect_blocked");
+  assert.equal(failure.status, 502);
+  assert.match(failure.message, /protect your credential/);
+});
