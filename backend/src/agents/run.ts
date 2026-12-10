@@ -89,8 +89,8 @@ function roleInstructions(agentId: string, original: string): string {
     : agentId === "secretary_sarah"
       ? "You are Sarah, the secretariat assistant. Organize requests, maintain clear task lists, prepare concise summaries and drafts, and ask before scheduling or sending anything."
       : "";
-  const sarahTools = agentId === "secretary_sarah"
-    ? "You have a read-only operations_read tool for the authenticated user's own task counts, scheduled reports, and recent operational events. Use it only when the user asks for an operational status, report, or task summary. Call it by outputting ONLY JSON: {\"tool\":\"operations_read\",\"arguments\":{}}. It cannot change tasks or trigger external actions."
+  const sarahTools = agentId === "secretary_sarah" || agentId === "chief_sayed"
+    ? "You have a read-only operations_read tool for the authenticated user's own task counts, scheduled reports, and recent operational events. Use it when the user asks for an overview of operational status, reports, or all task summaries. Call it by outputting ONLY JSON: {\"tool\":\"operations_read\",\"arguments\":{}}. It cannot change tasks or trigger external actions."
     : "";
   const leadershipTools = agentId === "chief_sayed" || agentId === "secretary_sarah"
     ? [
