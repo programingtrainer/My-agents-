@@ -1,5 +1,6 @@
 import type { Env } from "../index";
 import { requireUser } from "../auth/routes";
+import { isAllowedOpenAIModel } from "./model-catalog";
 
 const allowed = new Set(["openai", "gemini", "groq"]);
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
@@ -15,16 +16,22 @@ export async function handleRouter(request: Request, env: Env, pathname: string)
 
   if (request.method === "GET") {
     const rows = await env.DB.prepare(
-      "SELECT agent_id, provider FROM user_router_preferences WHERE user_id = ?"
-    ).bind(user.id).all<{ agent_id: string; provider: string }>();
+      "SELECT agent_id, provider, model FROM user_router_preferences WHERE user_id = ?"
+    ).bind(user.id).all<{ agent_id: string; provider: string; model: string }>();
     const preferences: Record<string, string> = {};
-    for (const row of rows.results || []) preferences[row.agent_id] = row.provider;
+    const models: Record<string, string> = {};
+    for (const row of rows.results || []) {
+      preferences[row.agent_id] = row.provider;
+      if (isAllowedOpenAIModel(row.model)) models[row.agent_id] = row.model;
+    }
     const configuredRows = await env.DB.prepare(
       "SELECT provider FROM user_integrations WHERE user_id = ? AND provider IN ('openai', 'gemini', 'groq')"
     ).bind(user.id).all<{ provider: string }>();
     return json({
       defaultProvider: preferences["*"] || "openai",
+      defaultModel: models["*"] || "gpt-6-luna",
       agents: preferences,
+      agentModels: models,
       configuredProviders: (configuredRows.results || []).map((row) => row.provider)
     });
   }
@@ -35,6 +42,9 @@ export async function handleRouter(request: Request, env: Env, pathname: string)
     catch { return json({ error: "Invalid JSON body" }, 400); }
     const provider = body.provider;
     const agentId = typeof body.agentId === "string" ? body.agentId : "*";
+    const model = body.model === undefined || body.model === null ? null : body.model;
+    if (provider === "openai" && model !== null && !isAllowedOpenAIModel(model)) return json({ error: "unsupported_openai_model", message: "Choose a model from the supported OpenAI model list." }, 400);
+    if (model !== null && typeof model !== "string") return json({ error: "Invalid model" }, 400);
     if (typeof provider !== "string" || !allowed.has(provider)) return json({ error: "Choose ChatGPT, Gemini, or Groq" }, 400);
     if (agentId !== "*" && !/^[a-z0-9_-]{2,80}$/.test(agentId)) return json({ error: "Invalid agent id" }, 400);
     const credential = await env.DB.prepare(
@@ -44,9 +54,9 @@ export async function handleRouter(request: Request, env: Env, pathname: string)
       return json({ error: "provider_key_missing", message: "Add this provider's API key in API Center before selecting it." }, 409);
     }
     await env.DB.prepare(
-      "INSERT INTO user_router_preferences (user_id, agent_id, provider, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, agent_id) DO UPDATE SET provider = excluded.provider, updated_at = excluded.updated_at"
-    ).bind(user.id, agentId, provider, new Date().toISOString()).run();
-    return json({ ok: true, agentId, provider });
+      "INSERT INTO user_router_preferences (user_id, agent_id, provider, model, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, agent_id) DO UPDATE SET provider = excluded.provider, model = COALESCE(excluded.model, user_router_preferences.model), updated_at = excluded.updated_at"
+    ).bind(user.id, agentId, provider, provider === "openai" ? (model || "gpt-6-luna") : null, new Date().toISOString()).run();
+    return json({ ok: true, agentId, provider, model: provider === "openai" ? (model || "gpt-6-luna") : null });
   }
 
   return json({ error: "Method not allowed" }, 405);
