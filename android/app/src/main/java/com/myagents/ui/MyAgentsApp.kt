@@ -142,6 +142,7 @@ fun MyAgentsApp(){
  var message by remember { mutableStateOf<String?>(null) }
  var agents by remember { mutableStateOf<List<Agent>>(emptyList()) }
  var selectedAgent by remember { mutableStateOf<Agent?>(null) }
+ var chatReturnScreen by remember { mutableStateOf(AppScreen.AGENTS) }
  var selectedGroup by remember { mutableStateOf<AgentGroup?>(null) }
 
  LaunchedEffect(token){
@@ -190,11 +191,11 @@ fun MyAgentsApp(){
        }
       )
       AppScreen.SAYED -> agents.find{it.id=="chief_sayed"}?.let{agent->
-       LeadershipWorkspace(agent,true,token.orEmpty(),{screen=AppScreen.DASHBOARD},{selectedAgent=agent;screen=AppScreen.CHAT},
+       LeadershipWorkspace(agent,true,token.orEmpty(),{screen=AppScreen.DASHBOARD},{selectedAgent=agent;chatReturnScreen=screen;screen=AppScreen.CHAT},
         {screen=AppScreen.TASKS},{screen=AppScreen.OPERATIONS},{screen=AppScreen.APPROVALS},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.ROUTER},{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.GROUPS},{screen=AppScreen.MEMORY},{screen=AppScreen.AGENTS})
       }?:run{screen=AppScreen.DASHBOARD}
       AppScreen.SARAH -> agents.find{it.id=="secretary_sarah"}?.let{agent->
-       LeadershipWorkspace(agent,false,token.orEmpty(),{screen=AppScreen.DASHBOARD},{selectedAgent=agent;screen=AppScreen.CHAT},
+       LeadershipWorkspace(agent,false,token.orEmpty(),{screen=AppScreen.DASHBOARD},{selectedAgent=agent;chatReturnScreen=screen;screen=AppScreen.CHAT},
         {screen=AppScreen.TASKS},{screen=AppScreen.OPERATIONS},{screen=AppScreen.APPROVALS},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.ROUTER},{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.GROUPS},{screen=AppScreen.MEMORY},{screen=AppScreen.AGENTS})
       }?:run{screen=AppScreen.DASHBOARD}
       AppScreen.INTEGRATIONS -> Integrations(token.orEmpty()){screen=AppScreen.DASHBOARD}
@@ -206,8 +207,8 @@ fun MyAgentsApp(){
       AppScreen.GROUPS -> AgentGroupDirectory(token.orEmpty(),{screen=AppScreen.DASHBOARD}){selectedGroup=it;screen=AppScreen.GROUP_CHAT}
       AppScreen.GROUP_CHAT -> selectedGroup?.let{AgentGroupChat(it,token.orEmpty()){screen=AppScreen.GROUPS}}?:run{screen=AppScreen.GROUPS}
       AppScreen.MEMORY -> AgentMemoryScreen(token.orEmpty(),agents){screen=AppScreen.DASHBOARD}
-      AppScreen.AGENTS -> AgentDirectory(agents,{screen=AppScreen.DASHBOARD}){selectedAgent=it;screen=AppScreen.CHAT}
-      AppScreen.CHAT -> selectedAgent?.let{AgentChat(it,token.orEmpty()){screen=AppScreen.AGENTS}}?:run{screen=AppScreen.AGENTS}
+      AppScreen.AGENTS -> AgentDirectory(agents,{screen=AppScreen.DASHBOARD}){selectedAgent=it;chatReturnScreen=AppScreen.AGENTS;screen=AppScreen.CHAT}
+      AppScreen.CHAT -> selectedAgent?.let{AgentChat(it,token.orEmpty()){screen=chatReturnScreen}}?:run{screen=chatReturnScreen}
      }
     }
    }
