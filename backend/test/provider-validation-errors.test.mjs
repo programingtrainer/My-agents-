@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyProviderValidationFailure } from "../src/providers/user-keys.ts";
+import { classifyProviderValidationFailure } from "../src/providers/provider-validation.ts";
 
 test("provider validation identifies saved-key decryption failures", () => {
   const failure = classifyProviderValidationFailure(
