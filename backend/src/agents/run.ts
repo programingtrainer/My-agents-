@@ -173,7 +173,7 @@ function roleInstructions(agentId: string, original: string, internalReply = fal
 
 async function callBrain(provider: Brain, key: string, system: string, prompt: string): Promise<{ text: string; model: string }> {
   if (provider === "openai" || provider === "groq") {
-    const model = provider === "openai" ? "gpt-4o-mini" : "llama-3.3-70b-versatile";
+    const model = provider === "openai" ? "gpt-4o-mini" : "openai/gpt-oss-120b";
     const base = provider === "openai" ? "https://api.openai.com/v1/chat/completions" : "https://api.groq.com/openai/v1/chat/completions";
     const response = await fetch(base, {
       method: "POST",
@@ -708,13 +708,38 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
     if (message.includes("github_provider_error_401") || message.includes("github_provider_error_403")) return json({ error: "github_access_denied", message: "The connected GitHub token cannot access this repository or needs updated permissions." }, 403);
     if (message.includes("github_provider_error_404")) return json({ error: "github_resource_not_found" }, 404);
     if (message.includes("_provider_error_401") || message.includes("_provider_error_403")) {
-      return json({ error: "invalid_brain_key", provider, message: "The saved API key was rejected. Update it in API Center." }, 422);
+      return json({
+        error: "invalid_brain_key",
+        provider,
+        message: "The provider rejected this API key or its project permissions. Re-save and validate the key in API Center."
+      }, 422);
+    }
+    if (message.includes("_provider_error_402")) {
+      return json({
+        error: "provider_billing_required",
+        provider,
+        message: "The provider account requires billing or has an account payment restriction. Check the provider dashboard."
+      }, 402);
     }
     if (message.includes("_provider_error_429")) {
-      return json({ error: "provider_rate_limited", provider, message: "The AI provider rate limit or quota was reached. Try again later or check provider billing." }, 429);
+      return json({ error: "provider_rate_limited", provider, message: "The AI provider rate limit or quota was reached. Check the provider usage and billing limits, then retry." }, 429);
+    }
+    if (message.includes("_provider_error_404")) {
+      return json({
+        error: "provider_model_unavailable",
+        provider,
+        message: "The configured model or endpoint is unavailable for this provider account. Check the model ID and model access."
+      }, 422);
     }
     if (message.includes("_provider_error_400")) {
-      return json({ error: "provider_bad_request", provider, message: "The AI provider rejected the request. Check the selected model and provider settings.", details: message.slice(0, 220) }, 422);
+      return json({ error: "provider_bad_request", provider, message: "The provider rejected the request. Check the model ID, account access, and request compatibility.", details: message.slice(0, 220) }, 422);
+    }
+    if (message.includes("_provider_error_5")) {
+      return json({
+        error: "provider_temporarily_unavailable",
+        provider,
+        message: "The AI provider returned a server error. Retry later or use another configured provider."
+      }, 502);
     }
     console.error("Agent execution failed", { agentId: agent.id, provider, reason: message.slice(0, 180) });
     const details = message.includes("_provider_error_404")
