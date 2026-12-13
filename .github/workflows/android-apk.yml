@@ -48,7 +48,7 @@ jobs:
         run: gradle :android:app:assembleDebug -PAPI_BASE_URL=https://my-agents.rivosurveys.workers.dev
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: my-agents-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
