@@ -21,13 +21,15 @@
 - Approval flow for GitHub writes and for Telegram, Discord and Slack actions.
 
 **Clients and delivery**
-- Android app (Compose): sign-in, registration, dashboard and provider-key management; sessions encrypted with Android Keystore.
+- Android app (Compose, Arabic/English, RTL): sign-in and Boss passcode, command dashboard with quick commands, Sayed/Sarah workspaces, agent chat, group chats, task center, approvals, operations reports (PDF), memory, GitHub repositories, integrations and AI router; sessions encrypted with Android Keystore.
+- Android: system back navigation, edge-to-edge insets, saved navigation state across rotation, offline-safe sessions (only a 401 signs the user out) and friendly network errors.
 - CI: backend typecheck and unit tests, Android debug APK build, Worker deployment with D1 migrations.
 - 57 backend unit tests.
 
 ## Known gaps
 
-- Android screens cover authentication and key management; richer task and approval UIs are still pending.
+- The Android UI lives in one large file (`MyAgentsApp.kt`); split it into per-screen files and add a ViewModel layer.
+- The Android app has no automated UI tests yet.
 - Edge-level rate limiting should be added before wide public launch.
 - Android instrumented tests and release signing are not set up.
 - No lockfile is committed for `backend/`; add `package-lock.json` and switch CI to `npm ci`.
