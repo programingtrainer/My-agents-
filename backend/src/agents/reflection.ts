@@ -1,5 +1,5 @@
 import type { Env } from "../index";
-import { callBrain, configureModels, resolveUserBrain } from "./run";
+import { callBrainResilient, configureModels, resolveUserBrain } from "./run";
 import { buildReflectionPrompt, parseReflection } from "./intelligence.ts";
 
 type Delegated = { agentId: string; agentName: string; result: string };
@@ -22,9 +22,8 @@ export async function reflectOnTask(
   configureModels(env);
   const brain = await resolveUserBrain(env, userId, "chief_sayed");
   if (!brain) return 0;
-  const reply = await callBrain(
-    brain.provider,
-    brain.key,
+  const reply = await callBrainResilient(
+    brain,
     "You are a precise learning analyst for an AI team. Output only the requested JSON.",
     buildReflectionPrompt(taskPrompt, delegated, finalResult),
     900

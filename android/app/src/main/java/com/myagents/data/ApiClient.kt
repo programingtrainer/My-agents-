@@ -2,7 +2,10 @@ package com.myagents.data
 
 import com.myagents.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -34,6 +37,10 @@ object ApiClient {
             token?.let { setRequestProperty("Authorization", "Bearer $it") }
         }
 
+        // Cancelling the calling coroutine (Stop button) aborts the in-flight HTTP call.
+        val cancelHandle = coroutineContext.job.invokeOnCompletion { cause ->
+            if (cause is CancellationException) connection.disconnect()
+        }
         try {
             if (body != null) {
                 connection.doOutput = true
@@ -61,6 +68,7 @@ object ApiClient {
         } catch (e: java.io.IOException) {
             throw ApiException(tr("تعذر الاتصال بالخادم. تحقق من الإنترنت وحاول مرة أخرى.", "Could not reach the server. Check your connection and try again."))
         } finally {
+            cancelHandle.dispose()
             connection.disconnect()
         }
     }

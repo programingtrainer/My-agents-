@@ -57,6 +57,8 @@ import com.myagents.BuildConfig
 import com.myagents.data.ApiClient
 import com.myagents.data.ApiException
 import com.myagents.data.SessionStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1609,6 +1611,10 @@ private fun taskStatusColor(status:String):Color=when(status){
  var sending by remember{mutableStateOf(false)}
  var error by remember{mutableStateOf<String?>(null)}
  val listState= rememberLazyListState()
+ var job by remember{mutableStateOf<Job?>(null)}
+ var editingId by remember{mutableStateOf<String?>(null)}
+ var deleteTarget by remember{mutableStateOf<ChatMessage?>(null)}
+ val chatPath="/v1/agents/"+agent.id+"/chat"
 
  suspend fun load(){
   loading=true
@@ -1629,16 +1635,75 @@ private fun taskStatusColor(status:String):Color=when(status){
  LaunchedEffect(messages.size,sending){
   if(messages.isNotEmpty()) listState.animateScrollToItem(if(sending) messages.size else messages.lastIndex)
  }
+ fun parseAssistant(r:JSONObject):ChatMessage{
+  val a=r.optJSONObject("assistantMessage")
+  val answer=a?.optString("content").orEmpty()
+  if(a==null||answer.isBlank()) throw IllegalStateException(s("وصل رد غير مكتمل من الخادم","The server returned an incomplete chat response"))
+  return ChatMessage(a.optString("id"),"assistant",answer,
+   r.optString("provider").takeIf{it.isNotBlank()&&it!="null"},
+   r.optString("model").takeIf{it.isNotBlank()&&it!="null"})
+ }
+ // Runs one server operation as a cancellable job so the Stop button can abort it.
+ fun launchOp(block:suspend()->Unit){
+  job=scope.launch{
+   sending=true
+   try{ block() }
+   catch(e:CancellationException){ throw e }
+   catch(e:Exception){ error=e.message?:s("تعذر تنفيذ العملية","The operation failed"); load() }
+   finally{ sending=false }
+  }
+ }
+ fun stop(){
+  job?.cancel()
+  job=null
+  sending=false
+  scope.launch{ load() }
+ }
+ fun copyText(text:String){
+  val cm=context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+  cm.setPrimaryClip(android.content.ClipData.newPlainText("message",text))
+  attachmentNotice=s("تم النسخ","Copied")
+ }
+ fun startEdit(m:ChatMessage){ editingId=m.id; draft=m.content.substringBefore("\n[Attached text files:"); attachments=emptyList() }
+ fun regenerate(){
+  if(sending)return
+  val last=messages.lastOrNull()
+  if(last?.role=="assistant") messages=messages.dropLast(1)
+  error=null
+  launchOp{
+   val r=ApiClient.request("POST","$chatPath/regenerate",JSONObject(),token)
+   messages=messages+parseAssistant(r)
+  }
+ }
+ fun confirmDelete(m:ChatMessage){
+  messages=messages.filterNot{it.id==m.id}
+  scope.launch{
+   try{ ApiClient.request("DELETE","$chatPath/messages/"+m.id,null,token) }
+   catch(e:Exception){ error=e.message; load() }
+  }
+ }
  fun send(){
   val typedText=draft.trim()
   val selectedAttachments=attachments
   if((typedText.isEmpty()&&selectedAttachments.isEmpty())||sending)return
+  val editId=editingId
+  if(editId!=null){
+   val idx=messages.indexOfFirst{it.id==editId}
+   editingId=null; draft=""; error=null
+   if(idx<0){ return }
+   messages=messages.take(idx)+messages[idx].copy(content=typedText,pending=true)
+   launchOp{
+    val r=ApiClient.request("PUT","$chatPath/messages/$editId",JSONObject().put("content",typedText),token)
+    messages=messages.take(idx)+ChatMessage(editId,"user",typedText)+parseAssistant(r)
+   }
+   return
+  }
   val tempId=java.util.UUID.randomUUID().toString()
   val displayText=typedText.ifBlank{s("حلل محتوى الملفات النصية المرفقة.","Analyze the attached text files.")}
   draft=""
   error=null
   messages=messages.filterNot{it.failed&&it.content==displayText}+ChatMessage(tempId,"user",displayText,pending=true)
-  scope.launch{
+  job=scope.launch{
    sending=true
    try{
     val text=if(selectedAttachments.isEmpty())displayText else withContext(Dispatchers.IO){
@@ -1670,12 +1735,23 @@ private fun taskStatusColor(status:String):Color=when(status){
     messages=messages.filterNot{it.id==tempId}+userItem+assistantItem
     attachments=emptyList()
     attachmentNotice=null
+   }catch(e:CancellationException){
+    throw e
    }catch(e:Exception){
     messages=messages.map{if(it.id==tempId)it.copy(pending=false,failed=true) else it}
     draft=displayText
     error=e.message?:s("تعذر إرسال الرسالة","Message could not be sent")
    }finally{sending=false}
   }
+ }
+ deleteTarget?.let{target->
+  AlertDialog(
+   onDismissRequest={deleteTarget=null},
+   title={Text(s("حذف الرسالة؟","Delete message?"))},
+   text={Text(s("هتتمسح الرسالة نهائيًا من المحادثة.","This message will be permanently removed from the conversation."))},
+   confirmButton={TextButton({confirmDelete(target);deleteTarget=null}){Text(s("حذف","DELETE"),color=Color(0xFFFF8A80))}},
+   dismissButton={TextButton({deleteTarget=null}){Text(s("إلغاء","CANCEL"))}}
+  )
  }
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
   Surface(color=panel,shape=RoundedCornerShape(20.dp),modifier=Modifier.fillMaxWidth(),shadowElevation=4.dp){
@@ -1718,7 +1794,10 @@ private fun taskStatusColor(status:String):Color=when(status){
     }
    }else{
     LazyColumn(Modifier.fillMaxSize(),state=listState,contentPadding=PaddingValues(vertical=8.dp),verticalArrangement=Arrangement.spacedBy(11.dp)){
-     items(messages,key={it.id}){m->ChatBubble(m)}
+     items(messages,key={it.id}){m->
+      ChatBubble(m,isLast=m.id==messages.lastOrNull()?.id,busy=sending,
+       onCopy={copyText(m.content)},onEdit={startEdit(m)},onDelete={deleteTarget=m},onRegenerate={regenerate()})
+     }
      if(sending)item{
       Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Start){
        Surface(color=panel2,shape=RoundedCornerShape(15.dp)){
@@ -1746,6 +1825,12 @@ private fun taskStatusColor(status:String):Color=when(status){
      }
     }
     if(attachmentNotice!=null) Text(attachmentNotice!!,color=Color(0xFFFFC46B),style=MaterialTheme.typography.bodySmall)
+    if(editingId!=null){
+     Row(Modifier.fillMaxWidth().background(panel2,RoundedCornerShape(10.dp)).padding(start=12.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
+      Text(s("تعديل الرسالة — هتتبدل الردود بعدها","Editing message — later replies will be replaced"),Modifier.weight(1f),color=cyan,style=MaterialTheme.typography.labelSmall)
+      TextButton({editingId=null;draft=""}){Text(s("إلغاء","CANCEL"),color=muted)}
+     }
+    }
     OutlinedTextField(
      value=draft,onValueChange={draft=it},
      modifier=Modifier.fillMaxWidth(),
@@ -1762,16 +1847,23 @@ private fun taskStatusColor(status:String):Color=when(status){
       }
       Text(s("إضافة ملف","ADD FILE"),color=muted,style=MaterialTheme.typography.labelSmall)
      }
-     Button({send()},enabled=!sending&&(draft.isNotBlank()||attachments.isNotEmpty()),shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=22.dp,vertical=10.dp)){
-      if(sending)CircularProgressIndicator(Modifier.size(17.dp),strokeWidth=2.dp,color=Color.White)
-      else Text(s("إرسال","SEND"),fontWeight=FontWeight.Bold)
+     if(sending){
+      Button({stop()},colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFB3261E)),shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=20.dp,vertical=10.dp)){
+       Box(Modifier.size(11.dp).background(Color.White,RoundedCornerShape(2.dp)))
+       Spacer(Modifier.width(8.dp))
+       Text(s("إيقاف","STOP"),fontWeight=FontWeight.Bold)
+      }
+     }else{
+      Button({send()},enabled=draft.isNotBlank()||attachments.isNotEmpty(),shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=22.dp,vertical=10.dp)){
+       Text(if(editingId!=null)s("حفظ وإرسال","SAVE") else s("إرسال","SEND"),fontWeight=FontWeight.Bold)
+      }
      }
     }
    }
   }
  }
 }
-@Composable private fun ChatBubble(message:ChatMessage){
+@Composable private fun ChatBubble(message:ChatMessage,isLast:Boolean=false,busy:Boolean=false,onCopy:()->Unit={},onEdit:()->Unit={},onDelete:()->Unit={},onRegenerate:()->Unit={}){
  val user=message.role=="user"
  Row(Modifier.fillMaxWidth(),horizontalArrangement=if(user)Arrangement.End else Arrangement.Start){
   Surface(
@@ -1790,6 +1882,15 @@ private fun taskStatusColor(status:String):Color=when(status){
     Text(message.content,color=Color.White,style=MaterialTheme.typography.bodyMedium)
     if(message.failed)Text(s("صحّح المشكلة الظاهرة بالأعلى ثم اضغط إرسال لإعادة المحاولة.","Fix the error above, then press Send to retry."),color=Color(0xFFFFB7B0),style=MaterialTheme.typography.labelSmall)
     if(!user&&message.provider!=null)Text(listOfNotNull(message.provider,message.model).joinToString("  •  "),color=muted,style=MaterialTheme.typography.labelSmall)
+    if(!message.pending&&!message.failed){
+     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(2.dp)){
+      val pad=PaddingValues(horizontal=8.dp,vertical=2.dp)
+      TextButton(onCopy,contentPadding=pad){Text(s("نسخ","Copy"),color=muted,style=MaterialTheme.typography.labelSmall)}
+      if(user)TextButton(onEdit,enabled=!busy,contentPadding=pad){Text(s("تعديل","Edit"),color=muted,style=MaterialTheme.typography.labelSmall)}
+      if(!user&&isLast)TextButton(onRegenerate,enabled=!busy,contentPadding=pad){Text(s("إعادة","Retry"),color=muted,style=MaterialTheme.typography.labelSmall)}
+      TextButton(onDelete,enabled=!busy,contentPadding=pad){Text(s("حذف","Delete"),color=Color(0xFFFF8A80),style=MaterialTheme.typography.labelSmall)}
+     }
+    }
    }
   }
  }
