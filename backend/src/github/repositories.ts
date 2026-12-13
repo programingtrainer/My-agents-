@@ -115,7 +115,10 @@ export async function commitApprovedGitHubFiles(
 ): Promise<{ branch: string; commitSha: string; branchUrl: string }> {
   const repository = await github(token, `/repos/${owner}/${repo}`);
   const permissions = repository.permissions as Record<string, unknown> | undefined;
-  if (permissions?.push !== true) throw new Error("github_write_permission_required");
+  // GitHub may omit the permissions summary for some valid token types.
+  // An explicit denial is useful, but the create-ref request below is the
+  // authoritative write-permission check.
+  if (permissions?.push === false) throw new Error("github_write_permission_required");
   const defaultBranch = String(repository.default_branch || "main");
   const baseRef = await github(token, `/repos/${owner}/${repo}/git/ref/heads/${encodeURIComponent(defaultBranch)}`);
   const baseObject = baseRef.object as Record<string, unknown> | undefined;
