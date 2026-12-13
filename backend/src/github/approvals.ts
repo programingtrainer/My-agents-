@@ -582,10 +582,46 @@ export async function handleGitHubApprovals(
       user.id
     ).run();
     if (message.includes("github_401:") || message.includes("github_403:") || message === "github_write_permission_required") {
-      return json({ error: "github_write_permission_error", message: "GitHub did not grant write access to this repository. No changes were merged into the default branch." }, 403);
+      return json({
+        error: "github_write_permission_error",
+        message: "GitHub denied write access. Check that the connected token can write repository contents and create branches.",
+        details: errorCode
+      }, 403);
     }
     if (message === "github_approval_branch_conflict") {
-      return json({ error: "github_approval_branch_conflict", message: "The approval branch already contains different changes. Review it in GitHub before retrying." }, 409);
+      return json({
+        error: "github_approval_branch_conflict",
+        message: "The approval branch already contains different changes. Review it in GitHub before retrying.",
+        details: errorCode
+      }, 409);
+    }
+    if (message.startsWith("github_404:") || message === "github_base_branch_unavailable" || message === "github_approval_branch_unavailable") {
+      return json({
+        error: "github_repository_or_branch_not_found",
+        message: "GitHub could not find the repository or branch using the connected account. Check repository access and the default branch.",
+        details: errorCode
+      }, 404);
+    }
+    if (message.startsWith("github_409:") || message.startsWith("github_422:")) {
+      return json({
+        error: "github_write_conflict",
+        message: "GitHub rejected the branch or commit request. Check branch rules, repository settings, and whether the proposal was already applied.",
+        details: errorCode
+      }, 409);
+    }
+    if (message.startsWith("github_429:")) {
+      return json({
+        error: "github_rate_limited",
+        message: "GitHub rate-limited this operation. Wait briefly, then retry the same approval.",
+        details: errorCode
+      }, 429);
+    }
+    if (message.startsWith("github_5")) {
+      return json({
+        error: "github_temporary_failure",
+        message: "GitHub is temporarily unavailable. The approval can be retried after checking its status.",
+        details: errorCode
+      }, 502);
     }
     if (message === "discord_send_outcome_unknown" || message === "telegram_send_outcome_unknown" || message === "slack_send_outcome_unknown") {
       return json({ error: message, message: "The messaging service did not confirm delivery. Check the destination before taking any further action; automatic retry is disabled to avoid duplicates." }, 502);
@@ -604,6 +640,10 @@ export async function handleGitHubApprovals(
     if (approval.provider === "discord" || approval.provider === "telegram" || approval.provider === "slack") {
       return json({ error: approval.provider + "_approval_execution_failed", message: "The messaging service could not send the approved message." }, 502);
     }
-    return json({ error: "github_approval_execution_failed", message: "GitHub could not apply the approved proposal. The default branch was not modified; you can review the request and retry if appropriate." }, 502);
+    return json({
+      error: "github_approval_execution_failed",
+      message: "GitHub could not apply the approved proposal. The default branch was not modified; review the diagnostic code before retrying.",
+      details: errorCode
+    }, 502);
   }
 }
