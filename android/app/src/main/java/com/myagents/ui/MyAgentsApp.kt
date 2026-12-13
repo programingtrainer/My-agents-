@@ -30,6 +30,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -46,6 +50,7 @@ import java.util.Locale
 import androidx.compose.ui.unit.sp
 import com.myagents.BuildConfig
 import com.myagents.data.ApiClient
+import com.myagents.data.ApiException
 import com.myagents.data.SessionStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -137,7 +142,10 @@ fun MyAgentsApp(){
  val context=LocalContext.current
  val scope= rememberCoroutineScope()
  var token by remember { mutableStateOf(SessionStore.read(context)) }
- var screen by remember { mutableStateOf(if(token==null) AppScreen.LOGIN else AppScreen.DASHBOARD) }
+ var screen by rememberSaveable { mutableStateOf(if(token==null) AppScreen.LOGIN else AppScreen.DASHBOARD) }
+ var online by remember { mutableStateOf(true) }
+ var connectionNotice by remember { mutableStateOf<String?>(null) }
+ var reloadKey by remember { mutableStateOf(0) }
  var busy by remember { mutableStateOf(false) }
  var message by remember { mutableStateOf<String?>(null) }
  var agents by remember { mutableStateOf<List<Agent>>(emptyList()) }
@@ -145,7 +153,10 @@ fun MyAgentsApp(){
  var chatReturnScreen by remember { mutableStateOf(AppScreen.AGENTS) }
  var selectedGroup by remember { mutableStateOf<AgentGroup?>(null) }
 
- LaunchedEffect(token){
+ LaunchedEffect(Unit){
+  if(token==null&&screen!=AppScreen.LOGIN&&screen!=AppScreen.PASSCODE) screen=AppScreen.LOGIN
+ }
+ LaunchedEffect(token,reloadKey){
   val t=token ?: return@LaunchedEffect
   try{
    ApiClient.request("GET","/v1/auth/me",token=t)
@@ -154,7 +165,23 @@ fun MyAgentsApp(){
     val x=a?.optJSONObject(i) ?: return@mapNotNull null
     Agent(x.optString("id"),x.optString("name"),x.optString("group"),x.optString("center"),x.optBoolean("requiresApproval",true))
    }
-  }catch(_:Exception){ SessionStore.clear(context);token=null;screen=AppScreen.LOGIN }
+   online=true;connectionNotice=null
+  }catch(e:ApiException){
+   // Only an explicit 401 means the session is invalid. Network or server
+   // problems must never sign the user out.
+   if(e.status==401){SessionStore.clear(context);token=null;screen=AppScreen.LOGIN}
+   else{online=false;connectionNotice=e.message}
+  }catch(e:Exception){
+   online=false;connectionNotice=e.message?:s("تعذر الاتصال بالخادم","Could not reach the server")
+  }
+ }
+ BackHandler(enabled=screen!=AppScreen.LOGIN&&screen!=AppScreen.DASHBOARD){
+  screen=when(screen){
+   AppScreen.PASSCODE->AppScreen.LOGIN
+   AppScreen.GROUP_CHAT->AppScreen.GROUPS
+   AppScreen.CHAT->chatReturnScreen
+   else->AppScreen.DASHBOARD
+  }
  }
  fun authenticate(path:String,body:JSONObject){
   scope.launch{busy=true;message=null
@@ -164,13 +191,22 @@ fun MyAgentsApp(){
  }
  CompositionLocalProvider(LocalLayoutDirection provides if(LocalConfiguration.current.locales[0].language.startsWith("ar")) LayoutDirection.Rtl else LayoutDirection.Ltr){
   MaterialTheme(colorScheme=darkColorScheme(primary=cyan,secondary=Color(0xFF8D76FF),background=bg,surface=panel,onPrimary=bg,onBackground=Color.White,onSurface=Color.White)){
-   Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF070B13), Color(0xFF0D1728), Color(0xFF080D18)))).padding(horizontal=18.dp, vertical=14.dp)){
+   Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF070B13), Color(0xFF0D1728), Color(0xFF080D18)))).statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal=18.dp, vertical=14.dp)){
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
      Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
       Surface(color=Color(0xFF12283B),shape=RoundedCornerShape(9.dp)){ Text("MA",Modifier.padding(horizontal=9.dp,vertical=5.dp),color=cyan,fontSize=13.sp,fontWeight=FontWeight.Black) }
       Text("MY AGENTS  /  "+s("مركز القيادة الذكي","AI COMMAND CENTER"),color=Color.White,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
      }
-     if(token!=null) Surface(color=Color(0xFF12352F),shape=RoundedCornerShape(50)){Text(s("متصل","ONLINE"),Modifier.padding(horizontal=12.dp,vertical=7.dp),color=green,fontSize=11.sp,fontWeight=FontWeight.SemiBold)}
+     if(token!=null) Surface(color=if(online)Color(0xFF12352F) else Color(0xFF3A2A12),shape=RoundedCornerShape(50)){Text(if(online)s("متصل","ONLINE") else s("غير متصل","OFFLINE"),Modifier.padding(horizontal=12.dp,vertical=7.dp),color=if(online)green else Color(0xFFFFB36B),fontSize=11.sp,fontWeight=FontWeight.SemiBold)}
+    }
+    if(token!=null&&!online){
+     Spacer(Modifier.height(10.dp))
+     Surface(color=Color(0xFF2A2012),shape=RoundedCornerShape(14.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Color(0xFF5A4318))){
+      Row(Modifier.fillMaxWidth().padding(start=14.dp,end=6.dp,top=4.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically){
+       Text(connectionNotice?:s("لا يوجد اتصال بالخادم","No connection to the server"),Modifier.weight(1f),color=Color(0xFFFFD29A),style=MaterialTheme.typography.bodySmall)
+       TextButton({reloadKey++}){Text(s("إعادة المحاولة","RETRY"),color=cyan,fontWeight=FontWeight.Bold)}
+      }
+     }
     }
     Spacer(Modifier.height(14.dp))
     AnimatedContent(targetState=screen,transitionSpec={
@@ -184,6 +220,9 @@ fun MyAgentsApp(){
       AppScreen.PASSCODE -> PasscodePanel(busy,message,{authenticate("/v1/boss-passcode/login",JSONObject().put("passcode",it))},{screen=AppScreen.LOGIN})
       AppScreen.DASHBOARD -> LeadershipDashboard(
        agents=agents,
+       token=token.orEmpty(),
+       online=online,
+       openTasks={screen=AppScreen.TASKS},
        openSayed={screen=AppScreen.SAYED},
        openSarah={screen=AppScreen.SARAH},
        logout={
@@ -400,15 +439,23 @@ fun MyAgentsApp(){
  }
 }
 @Composable private fun AuthPanel(busy:Boolean,msg:String?,submit:(String,String)->Unit,website:()->Unit,passcode:()->Unit){
- var email by remember{mutableStateOf("")};var password by remember{mutableStateOf("")}
+ var email by rememberSaveable{mutableStateOf("")};var password by rememberSaveable{mutableStateOf("")}
+ var showPassword by remember{mutableStateOf(false)}
+ val canSubmit=!busy&&email.isNotBlank()&&password.length>=12
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(13.dp)){
   Spacer(Modifier.height(20.dp))
   Text(s("أهلاً بك في MY AGENTS","Welcome to MY AGENTS"),color=Color.White,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
   Text(s("سجّل الدخول لفتح شبكة الوكلاء الذكية الخاصة بك.","Sign in to access your personal agent network."),color=muted)
-  OutlinedTextField(email,{email=it},Modifier.fillMaxWidth(),label={Text(s("البريد الإلكتروني","Email"))},singleLine=true)
-  OutlinedTextField(password,{password=it},Modifier.fillMaxWidth(),label={Text(s("كلمة المرور","Password"))},visualTransformation=PasswordVisualTransformation(),singleLine=true)
+  OutlinedTextField(email,{email=it},Modifier.fillMaxWidth(),label={Text(s("البريد الإلكتروني","Email"))},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email,imeAction=ImeAction.Next),shape=RoundedCornerShape(14.dp))
+  OutlinedTextField(password,{password=it},Modifier.fillMaxWidth(),label={Text(s("كلمة المرور","Password"))},
+   visualTransformation=if(showPassword)VisualTransformation.None else PasswordVisualTransformation(),singleLine=true,
+   keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password,imeAction=ImeAction.Done),
+   keyboardActions=KeyboardActions(onDone={if(canSubmit)submit(email.trim(),password)}),
+   trailingIcon={TextButton({showPassword=!showPassword}){Text(if(showPassword)s("إخفاء","HIDE") else s("إظهار","SHOW"),color=cyan)}},
+   shape=RoundedCornerShape(14.dp))
+  if(password.isNotEmpty()&&password.length<12)Text(s("كلمة المرور 12 حرفًا على الأقل.","Password must be at least 12 characters."),color=muted,style=MaterialTheme.typography.bodySmall)
   if(msg!=null)Text(msg,color=Color(0xFFFF8A80))
-  Button({submit(email.trim(),password)},Modifier.fillMaxWidth().height(52.dp),enabled=!busy&&email.isNotBlank()&&password.length>=12,shape=RoundedCornerShape(14.dp)){
+  Button({submit(email.trim(),password)},Modifier.fillMaxWidth().height(52.dp),enabled=canSubmit,shape=RoundedCornerShape(14.dp)){
    if(busy)CircularProgressIndicator(Modifier.size(19.dp),strokeWidth=2.dp) else Text(s("تسجيل الدخول","SIGN IN"),fontWeight=FontWeight.Bold)
   }
   OutlinedButton(website,Modifier.fillMaxWidth().height(50.dp),shape=RoundedCornerShape(14.dp)){Text(s("إنشاء حساب من الموقع","CREATE ACCOUNT ON WEBSITE"))}
@@ -427,20 +474,23 @@ fun MyAgentsApp(){
 
 @Composable private fun LeadershipDashboard(
  agents:List<Agent>,
+ token:String,
+ online:Boolean,
+ openTasks:()->Unit,
  openSayed:()->Unit,
  openSarah:()->Unit,
  logout:()->Unit
 ){
  val sayed=agents.find{it.id=="chief_sayed"}
  val sarah=agents.find{it.id=="secretary_sarah"}
- Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(14.dp)){
+ Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)){
   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
    Column(verticalArrangement=Arrangement.spacedBy(3.dp)){
     Text("MY AGENTS  /  "+s("مركز القيادة","COMMAND CENTER"),color=cyan,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
     Text(s("مساحة العمل الرئيسية","Your leadership workspace"),color=Color.White,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.ExtraBold)
    }
-   Surface(color=Color(0xFF12352F),shape=RoundedCornerShape(50.dp)){
-    Text(s("متصل","ONLINE"),Modifier.padding(horizontal=11.dp,vertical=7.dp),color=green,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+   Surface(color=if(online)Color(0xFF12352F) else Color(0xFF3A2A12),shape=RoundedCornerShape(50.dp)){
+    Text(if(online)s("متصل","ONLINE") else s("غير متصل","OFFLINE"),Modifier.padding(horizontal=11.dp,vertical=7.dp),color=if(online)green else Color(0xFFFFB36B),style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
    }
   }
   Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF10243A)),shape=RoundedCornerShape(22.dp)){
@@ -450,11 +500,48 @@ fun MyAgentsApp(){
     Text(s("كل الوكلاء والتكاملات الحالية تظل تعمل في الخلفية ويمكن الوصول لأدواتها من مساحات العمل.","Your existing agents and integrations remain available through the two workspaces."),color=muted,style=MaterialTheme.typography.bodySmall)
    }
   }
+  QuickCommand(token,openTasks)
   if(sayed!=null) LeadershipCard(sayed,true,Modifier.fillMaxWidth(),openSayed)
   if(sarah!=null) LeadershipCard(sarah,false,Modifier.fillMaxWidth(),openSarah)
-  Spacer(Modifier.weight(1f))
   Text(s("الوكلاء المتخصصون والمجموعات والتكاملات ما زالت جزءًا من النظام.","Specialist agents, groups and integrations remain part of the system."),color=muted,style=MaterialTheme.typography.bodySmall)
   TextButton(logout,Modifier.align(Alignment.End)){Text(s("تسجيل الخروج","SIGN OUT"),color=muted)}
+ }
+}
+
+@Composable private fun QuickCommand(token:String,openTasks:()->Unit){
+ val scope=rememberCoroutineScope()
+ var prompt by rememberSaveable{mutableStateOf("")}
+ var busy by remember{mutableStateOf(false)}
+ var status by remember{mutableStateOf<String?>(null)}
+ var failed by remember{mutableStateOf(false)}
+ Card(colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(21.dp)){
+  Column(Modifier.fillMaxWidth().padding(15.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
+   Text(s("أمر سريع","QUICK COMMAND"),color=cyan,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
+   Text(s("اكتب أي مهمة وسيد هيخطط لها ويوزعها على الوكلاء المناسبين تلقائيًا.","Describe any task. Sayed plans it and delegates it to the right agents automatically."),color=muted,style=MaterialTheme.typography.bodySmall)
+   OutlinedTextField(value=prompt,onValueChange={prompt=it.take(4000)},modifier=Modifier.fillMaxWidth(),placeholder={Text(s("مثال: حلّل مشروعي واقترح تحسينات","e.g. Review my project and suggest improvements"),color=muted)},minLines=2,maxLines=5,enabled=!busy,shape=RoundedCornerShape(14.dp))
+   Button(onClick={
+    val text=prompt.trim()
+    if(text.isNotBlank()&&!busy){
+     scope.launch{
+      busy=true;status=null;failed=false
+      try{
+       val response=ApiClient.request("POST","/v1/tasks",JSONObject().put("prompt",text).put("title",text.take(80)),token)
+       val id=response.optString("taskId")
+       if(id.isBlank()||id=="null")throw IllegalStateException(s("الخادم لم يؤكد إنشاء المهمة.","The server did not confirm task creation."))
+       prompt=""
+       status=s("تم إنشاء المهمة وبدأ التنفيذ.","Task created and running.")
+      }catch(e:Exception){failed=true;status=e.message?:s("تعذر إنشاء المهمة.","Could not create the task.")}
+      finally{busy=false}
+     }
+    }
+   },modifier=Modifier.fillMaxWidth().height(50.dp),enabled=!busy&&prompt.isNotBlank(),shape=RoundedCornerShape(14.dp)){
+    if(busy)CircularProgressIndicator(Modifier.size(19.dp),strokeWidth=2.dp) else Text(s("نفّذ الآن","RUN NOW"),fontWeight=FontWeight.Bold)
+   }
+   if(status!=null){
+    Text(status!!,color=if(failed)Color(0xFFFFB36B) else green,style=MaterialTheme.typography.bodySmall)
+    if(!failed)TextButton(onClick=openTasks,modifier=Modifier.align(Alignment.End)){Text(s("متابعة المهام","OPEN TASK TRACKER"),color=cyan)}
+   }
+  }
  }
 }
 
@@ -463,7 +550,7 @@ fun MyAgentsApp(){
  Card(modifier.clickable(onClick=onClick),colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(21.dp),elevation=CardDefaults.cardElevation(defaultElevation=5.dp)){
   Row(Modifier.fillMaxWidth().padding(17.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
    Surface(color=if(isSayed)Color(0xFF12334A) else Color(0xFF2B2448),shape=RoundedCornerShape(17.dp),border=androidx.compose.foundation.BorderStroke(1.dp,accent.copy(alpha=.5f))){
-    Text(if(isSayed)"S" else "S",Modifier.padding(horizontal=19.dp,vertical=15.dp),color=accent,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Black)
+    Text(if(isSayed)"SY" else "SR",Modifier.padding(horizontal=19.dp,vertical=15.dp),color=accent,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Black)
    }
    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
     Text(if(isSayed)s("سيد","SAYED") else s("سارة","SARAH"),color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.ExtraBold)

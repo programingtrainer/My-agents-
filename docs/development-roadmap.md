@@ -9,7 +9,7 @@
 6. CI/CD for typecheck, tests, APK and Worker deployment.
 
 ## Next
-1. Android task, approval and report screens.
+1. Split the Android UI into per-screen files with ViewModels and add UI tests.
 2. Commit `package-lock.json` and use `npm ci` in CI.
 3. Edge rate limiting and a security review before public launch.
 4. Release signing and a tagged release pipeline for the APK.

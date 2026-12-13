@@ -42,7 +42,7 @@ MY AGENTS lets a user ("the Boss") delegate work to a team of 70 specialised AI 
 
 | Path | Purpose |
 | --- | --- |
-| `android/` | Native Android app (Kotlin, Jetpack Compose, Android Keystore session storage) |
+| `android/` | Native Android app (Kotlin, Jetpack Compose, Arabic/English with RTL, Android Keystore session storage) |
 | `backend/src/auth/` | Email/password, Google OAuth and Boss passcode flows |
 | `backend/src/agents/` | Agent registry, planner, runner, workflow, memory, learning, groups, operations |
 | `backend/src/providers/` | Provider router, per-user keys, validation, safe fetch |
