@@ -539,13 +539,13 @@ async function executeLeadershipMessage(
   ).bind(crypto.randomUUID(), userId, recipient.id, received, now).run();
   await env.DB.prepare(
     "INSERT INTO agent_chat_messages (id, user_id, agent_id, role, content, provider, model, created_at) VALUES (?, ?, ?, 'assistant', ?, ?, ?, ?)"
-  ).bind(crypto.randomUUID(), userId, recipient.id, reply.text, provider, reply.model, new Date(Date.now() + 1).toISOString()).run();
+  ).bind(crypto.randomUUID(), userId, recipient.id, reply.text, reply.provider, reply.model, new Date(Date.now() + 1).toISOString()).run();
   await env.DB.prepare(
     "INSERT INTO agent_chat_messages (id, user_id, agent_id, role, content, provider, model, created_at) VALUES (?, ?, ?, 'assistant', ?, ?, ?, ?)"
   ).bind(
     crypto.randomUUID(), userId, sender.id,
     "Internal handoff to " + recipient.name + ":\n" + message + "\n\nReply from " + recipient.name + ":\n" + reply.text,
-    provider, reply.model, new Date(Date.now() + 2).toISOString()
+    reply.provider, reply.model, new Date(Date.now() + 2).toISOString()
   ).run();
   return { from: sender.id, to: recipient.id, reply: reply.text, storedInRecipientChat: true, storedInSenderChat: true };
 }
