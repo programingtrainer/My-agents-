@@ -24,6 +24,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -59,7 +64,7 @@ import kotlinx.coroutines.delay
 import org.json.JSONObject
 import org.json.JSONArray
 
-private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, SAYED, SARAH, INTEGRATIONS, ROUTER, GITHUB_REPO, APPROVALS, TASKS, OPERATIONS, GROUPS, GROUP_CHAT, MEMORY, AGENTS, CHAT }
+private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, SAYED, SARAH, INTEGRATIONS, ROUTER, GITHUB_REPO, APPROVALS, TASKS, OPERATIONS, GROUPS, GROUP_CHAT, MEMORY, AGENTS, CHAT, MORE }
 private data class Agent(val id:String,val name:String,val group:String,val center:String,val approval:Boolean)
 private data class AgentGroup(val id:String,val agentCount:Int,val agents:List<Pair<String,String>>)
 private data class ApprovalFile(val path:String,val content:String)
@@ -120,12 +125,12 @@ private suspend fun buildInlineTaskAttachmentContext(context:Context, displayTex
  return attachmentContext to visiblePrompt
 }
 private data class RepoSourceFile(val name:String,val content:String)
-private val bg=Color(0xFF080D18)
-private val panel=Color(0xFF111C2D)
-private val panel2=Color(0xFF17263A)
-private val cyan=Color(0xFF42D5FF)
-private val muted=Color(0xFF9DB0C7)
-private val green=Color(0xFF62DDB0)
+private val bg=Ds.bg
+private val panel=Ds.surface
+private val panel2=Ds.surfaceHigh
+private val cyan=Ds.accent
+private val muted=Ds.muted
+private val green=Ds.ok
 private val brains=listOf("openai" to "ChatGPT","gemini" to "Gemini","groq" to "Groq")
 private val services=listOf(
  "openai" to "OpenAI / ChatGPT","gemini" to "Google Gemini","groq" to "Groq",
@@ -175,11 +180,20 @@ fun MyAgentsApp(){
    online=false;connectionNotice=e.message?:s("تعذر الاتصال بالخادم","Could not reach the server")
   }
  }
+ var trackedScreen by remember{mutableStateOf(screen)}
+ var previousScreen by remember{mutableStateOf(AppScreen.DASHBOARD)}
+ LaunchedEffect(screen){
+  if(trackedScreen!=screen){previousScreen=trackedScreen;trackedScreen=screen}
+ }
+ val hubScreens=setOf(AppScreen.DASHBOARD,AppScreen.MORE,AppScreen.SAYED,AppScreen.SARAH,AppScreen.TASKS,AppScreen.AGENTS,AppScreen.APPROVALS)
+ val secondaryScreens=setOf(AppScreen.OPERATIONS,AppScreen.MEMORY,AppScreen.GROUPS,AppScreen.INTEGRATIONS,AppScreen.ROUTER,AppScreen.GITHUB_REPO)
+ val backFromSecondary=if(previousScreen in hubScreens)previousScreen else AppScreen.DASHBOARD
  BackHandler(enabled=screen!=AppScreen.LOGIN&&screen!=AppScreen.DASHBOARD){
   screen=when(screen){
    AppScreen.PASSCODE->AppScreen.LOGIN
    AppScreen.GROUP_CHAT->AppScreen.GROUPS
    AppScreen.CHAT->chatReturnScreen
+   in secondaryScreens->backFromSecondary
    else->AppScreen.DASHBOARD
   }
  }
@@ -189,27 +203,35 @@ fun MyAgentsApp(){
    catch(e:Exception){message=e.message?:s("فشل تسجيل الدخول","Sign in failed")}finally{busy=false}
   }
  }
+ fun logoutNow(){
+  scope.launch{try{token?.let{ApiClient.request("POST","/v1/auth/logout",token=it)}}catch(_:Exception){};SessionStore.clear(context);token=null;screen=AppScreen.LOGIN}
+ }
+ val mainTabScreens=hubScreens-AppScreen.MORE
+ val imeVisible=WindowInsets.ime.getBottom(LocalDensity.current)>0
+ val showTabs=token!=null&&!imeVisible&&screen!=AppScreen.LOGIN&&screen!=AppScreen.PASSCODE&&screen!=AppScreen.CHAT&&screen!=AppScreen.GROUP_CHAT
  CompositionLocalProvider(LocalLayoutDirection provides if(LocalConfiguration.current.locales[0].language.startsWith("ar")) LayoutDirection.Rtl else LayoutDirection.Ltr){
-  MaterialTheme(colorScheme=darkColorScheme(primary=cyan,secondary=Color(0xFF8D76FF),background=bg,surface=panel,onPrimary=bg,onBackground=Color.White,onSurface=Color.White)){
-   Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF070B13), Color(0xFF0D1728), Color(0xFF080D18)))).statusBarsPadding().navigationBarsPadding().imePadding().padding(horizontal=18.dp, vertical=14.dp)){
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
-     Column(verticalArrangement=Arrangement.spacedBy(2.dp)){
-      Surface(color=Color(0xFF12283B),shape=RoundedCornerShape(9.dp)){ Text("MA",Modifier.padding(horizontal=9.dp,vertical=5.dp),color=cyan,fontSize=13.sp,fontWeight=FontWeight.Black) }
-      Text("MY AGENTS  /  "+s("مركز القيادة الذكي","AI COMMAND CENTER"),color=Color.White,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+  MaterialTheme(colorScheme=darkColorScheme(primary=cyan,secondary=Ds.violet,background=bg,surface=panel,surfaceVariant=panel2,onPrimary=bg,onBackground=Ds.text,onSurface=Ds.text,onSurfaceVariant=muted,outline=Color(0xFF3A4D6E))){
+   Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF070A12), Color(0xFF0B1424), Color(0xFF070A12)))).statusBarsPadding().navigationBarsPadding().imePadding()){
+    Row(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+      DsAvatar("MA",size=38.dp)
+      Column{
+       Text("MY AGENTS",color=Ds.text,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.ExtraBold)
+       Text(s("مركز القيادة الذكي","AI command center"),color=Ds.muted,style=MaterialTheme.typography.labelSmall)
+      }
      }
-     if(token!=null) Surface(color=if(online)Color(0xFF12352F) else Color(0xFF3A2A12),shape=RoundedCornerShape(50)){Text(if(online)s("متصل","ONLINE") else s("غير متصل","OFFLINE"),Modifier.padding(horizontal=12.dp,vertical=7.dp),color=if(online)green else Color(0xFFFFB36B),fontSize=11.sp,fontWeight=FontWeight.SemiBold)}
+     if(token!=null) DsPill(if(online)s("متصل","ONLINE") else s("غير متصل","OFFLINE"),if(online)Ds.ok else Ds.warn)
     }
     if(token!=null&&!online){
-     Spacer(Modifier.height(10.dp))
-     Surface(color=Color(0xFF2A2012),shape=RoundedCornerShape(14.dp),border=androidx.compose.foundation.BorderStroke(1.dp,Color(0xFF5A4318))){
+     Surface(Modifier.padding(horizontal=18.dp),color=Color(0xFF2A2012),shape=RoundedCornerShape(14.dp),border=BorderStroke(1.dp,Color(0xFF5A4318))){
       Row(Modifier.fillMaxWidth().padding(start=14.dp,end=6.dp,top=4.dp,bottom=4.dp),verticalAlignment=Alignment.CenterVertically){
        Text(connectionNotice?:s("لا يوجد اتصال بالخادم","No connection to the server"),Modifier.weight(1f),color=Color(0xFFFFD29A),style=MaterialTheme.typography.bodySmall)
        TextButton({reloadKey++}){Text(s("إعادة المحاولة","RETRY"),color=cyan,fontWeight=FontWeight.Bold)}
       }
      }
     }
-    Spacer(Modifier.height(14.dp))
-    AnimatedContent(targetState=screen,transitionSpec={
+    Spacer(Modifier.height(8.dp))
+    AnimatedContent(targetState=screen,modifier=Modifier.weight(1f).fillMaxWidth().padding(horizontal=18.dp),transitionSpec={
      (fadeIn(tween(260))+slideInHorizontally(tween(260)){it/14}) togetherWith
       (fadeOut(tween(180))+slideOutHorizontally(tween(180)){-it/14})
     },label="main-navigation"){current->
@@ -223,11 +245,9 @@ fun MyAgentsApp(){
        token=token.orEmpty(),
        online=online,
        openTasks={screen=AppScreen.TASKS},
+       openApprovals={screen=AppScreen.APPROVALS},
        openSayed={screen=AppScreen.SAYED},
-       openSarah={screen=AppScreen.SARAH},
-       logout={
-        scope.launch{try{token?.let{ApiClient.request("POST","/v1/auth/logout",token=it)}}catch(_:Exception){};SessionStore.clear(context);token=null;screen=AppScreen.LOGIN}
-       }
+       openSarah={screen=AppScreen.SARAH}
       )
       AppScreen.SAYED -> agents.find{it.id=="chief_sayed"}?.let{agent->
        LeadershipWorkspace(agent,true,token.orEmpty(),{screen=AppScreen.DASHBOARD},{selectedAgent=agent;chatReturnScreen=screen;screen=AppScreen.CHAT},
@@ -237,19 +257,31 @@ fun MyAgentsApp(){
        LeadershipWorkspace(agent,false,token.orEmpty(),{screen=AppScreen.DASHBOARD},{selectedAgent=agent;chatReturnScreen=screen;screen=AppScreen.CHAT},
         {screen=AppScreen.TASKS},{screen=AppScreen.OPERATIONS},{screen=AppScreen.APPROVALS},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.ROUTER},{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.GROUPS},{screen=AppScreen.MEMORY},{screen=AppScreen.AGENTS})
       }?:run{screen=AppScreen.DASHBOARD}
-      AppScreen.INTEGRATIONS -> Integrations(token.orEmpty()){screen=AppScreen.DASHBOARD}
-      AppScreen.ROUTER -> Router(token.orEmpty(),null){screen=AppScreen.DASHBOARD}
-      AppScreen.GITHUB_REPO -> GitHubRepositoryScreen(token.orEmpty()){screen=AppScreen.DASHBOARD}
+      AppScreen.INTEGRATIONS -> Integrations(token.orEmpty()){screen=backFromSecondary}
+      AppScreen.ROUTER -> Router(token.orEmpty(),null){screen=backFromSecondary}
+      AppScreen.GITHUB_REPO -> GitHubRepositoryScreen(token.orEmpty()){screen=backFromSecondary}
       AppScreen.APPROVALS -> AgentApprovalCenter(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.TASKS -> TaskCommandScreen(token.orEmpty()){screen=AppScreen.DASHBOARD}
-      AppScreen.OPERATIONS -> OperationsReportScreen(token.orEmpty()){screen=AppScreen.DASHBOARD}
-      AppScreen.GROUPS -> AgentGroupDirectory(token.orEmpty(),{screen=AppScreen.DASHBOARD}){selectedGroup=it;screen=AppScreen.GROUP_CHAT}
+      AppScreen.OPERATIONS -> OperationsReportScreen(token.orEmpty()){screen=backFromSecondary}
+      AppScreen.GROUPS -> AgentGroupDirectory(token.orEmpty(),{screen=backFromSecondary}){selectedGroup=it;screen=AppScreen.GROUP_CHAT}
       AppScreen.GROUP_CHAT -> selectedGroup?.let{AgentGroupChat(it,token.orEmpty()){screen=AppScreen.GROUPS}}?:run{screen=AppScreen.GROUPS}
-      AppScreen.MEMORY -> AgentMemoryScreen(token.orEmpty(),agents){screen=AppScreen.DASHBOARD}
+      AppScreen.MEMORY -> AgentMemoryScreen(token.orEmpty(),agents){screen=backFromSecondary}
       AppScreen.AGENTS -> AgentDirectory(agents,{screen=AppScreen.DASHBOARD}){selectedAgent=it;chatReturnScreen=AppScreen.AGENTS;screen=AppScreen.CHAT}
       AppScreen.CHAT -> selectedAgent?.let{AgentChat(it,token.orEmpty()){screen=chatReturnScreen}}?:run{screen=chatReturnScreen}
+      AppScreen.MORE -> MoreScreen(
+       openSayed={screen=AppScreen.SAYED},openSarah={screen=AppScreen.SARAH},openOperations={screen=AppScreen.OPERATIONS},
+       openMemory={screen=AppScreen.MEMORY},openGroups={screen=AppScreen.GROUPS},openIntegrations={screen=AppScreen.INTEGRATIONS},
+       openRouter={screen=AppScreen.ROUTER},openGithub={screen=AppScreen.GITHUB_REPO},logout={logoutNow()}
+      )
      }
     }
+    if(showTabs) DsBottomBar(listOf(
+     DsTab(s("الرئيسية","Home"),screen==AppScreen.DASHBOARD||screen==AppScreen.SAYED||screen==AppScreen.SARAH){screen=AppScreen.DASHBOARD},
+     DsTab(s("المهام","Tasks"),screen==AppScreen.TASKS){screen=AppScreen.TASKS},
+     DsTab(s("الوكلاء","Agents"),screen==AppScreen.AGENTS){screen=AppScreen.AGENTS},
+     DsTab(s("الموافقات","Approvals"),screen==AppScreen.APPROVALS){screen=AppScreen.APPROVALS},
+     DsTab(s("المزيد","More"),screen !in mainTabScreens){screen=AppScreen.MORE}
+    ))
    }
   }
  }
@@ -443,7 +475,8 @@ fun MyAgentsApp(){
  var showPassword by remember{mutableStateOf(false)}
  val canSubmit=!busy&&email.isNotBlank()&&password.length>=12
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(13.dp)){
-  Spacer(Modifier.height(20.dp))
+  Spacer(Modifier.height(24.dp))
+  DsAvatar("MA",size=64.dp)
   Text(s("أهلاً بك في MY AGENTS","Welcome to MY AGENTS"),color=Color.White,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
   Text(s("سجّل الدخول لفتح شبكة الوكلاء الذكية الخاصة بك.","Sign in to access your personal agent network."),color=muted)
   OutlinedTextField(email,{email=it},Modifier.fillMaxWidth(),label={Text(s("البريد الإلكتروني","Email"))},singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email,imeAction=ImeAction.Next),shape=RoundedCornerShape(14.dp))
@@ -462,6 +495,29 @@ fun MyAgentsApp(){
   TextButton(passcode,Modifier.fillMaxWidth()){Text(s("الدخول بكود المدير","SIGN IN WITH BOSS PASSCODE"))}
  }
 }
+@Composable private fun MoreScreen(
+ openSayed:()->Unit,openSarah:()->Unit,openOperations:()->Unit,openMemory:()->Unit,openGroups:()->Unit,
+ openIntegrations:()->Unit,openRouter:()->Unit,openGithub:()->Unit,logout:()->Unit
+){
+ Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  Text(s("المزيد","More"),color=Ds.text,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.ExtraBold)
+  DsSection(s("القيادة","Leadership"))
+  ActionTile(s("مساحة سيد","Sayed workspace"),s("تخطيط وتنفيذ وتوزيع المهام","Plan, execute and delegate"),Modifier.fillMaxWidth(),openSayed)
+  ActionTile(s("مساحة سارة","Sarah workspace"),s("تنظيم ومتابعة ومواعيد","Organize, follow up and schedule"),Modifier.fillMaxWidth(),openSarah)
+  DsSection(s("الذكاء والتعلم","Intelligence & learning"))
+  ActionTile(s("ذاكرة الوكلاء","Agent memory"),s("اللي تعلّموه عنك وعن شغلك","What the agents learned about you and your work"),Modifier.fillMaxWidth(),openMemory)
+  ActionTile(s("محادثات المجموعات","Group chats"),s("الوكلاء بيتعاونوا مع بعض","Agents collaborating with each other"),Modifier.fillMaxWidth(),openGroups)
+  ActionTile(s("التقارير والمراقبة","Reports & monitoring"),s("تقارير التشغيل وملفات PDF","Operations reports and PDF files"),Modifier.fillMaxWidth(),openOperations)
+  DsSection(s("الاتصالات والأدوات","Connections & tools"))
+  ActionTile(s("مركز الاتصالات","Integration center"),s("GitHub وتيليجرام وديسكورد وسلاك وغيرها","GitHub, Telegram, Discord, Slack and more"),Modifier.fillMaxWidth(),openIntegrations)
+  ActionTile(s("الراوتر والمزودات","AI router & providers"),s("مفاتيح الذكاء الاصطناعي واختيار العقل","AI provider keys and brain selection"),Modifier.fillMaxWidth(),openRouter)
+  ActionTile(s("إنشاء مستودع GitHub","Create GitHub repository"),s("مستودع جديد بموافقتك","A new repository, with your approval"),Modifier.fillMaxWidth(),openGithub)
+  DsSection(s("الحساب","Account"))
+  OutlinedButton(logout,Modifier.fillMaxWidth().height(50.dp),shape=RoundedCornerShape(14.dp)){Text(s("تسجيل الخروج","SIGN OUT"),color=Ds.danger)}
+  Text("MY AGENTS  v"+BuildConfig.VERSION_NAME,Modifier.fillMaxWidth().padding(vertical=8.dp),color=Ds.muted,style=MaterialTheme.typography.labelSmall,textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+ }
+}
+
 @Composable private fun PasscodePanel(busy:Boolean,msg:String?,submit:(String)->Unit,back:()->Unit){
  var code by remember{mutableStateOf("")}
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -472,39 +528,101 @@ fun MyAgentsApp(){
  }
 }
 
+@Composable private fun Chevron(color:Color=muted){
+ Text(if(LocalLayoutDirection.current==LayoutDirection.Rtl)"‹" else "›",color=color,style=MaterialTheme.typography.titleLarge)
+}
+private fun greeting():String{
+ val hour=java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+ return when{
+  hour<5->s("سهران؟ أنا معاك","Working late? I'm with you")
+  hour<12->s("صباح الخير","Good morning")
+  hour<17->s("نهارك سعيد","Good afternoon")
+  else->s("مساء الخير","Good evening")
+ }
+}
+private fun taskStatusLabel(status:String):String=when(status){
+ "completed"->s("مكتملة","Done")
+ "failed"->s("فشلت","Failed")
+ "running"->s("قيد التنفيذ","Running")
+ "planning"->s("تخطيط","Planning")
+ "queued"->s("في الانتظار","Queued")
+ else->status.ifBlank{"-"}
+}
+private fun taskStatusColor(status:String):Color=when(status){
+ "completed"->Ds.ok
+ "failed"->Ds.danger
+ "running","planning","queued"->Ds.accent
+ else->Ds.muted
+}
+
 @Composable private fun LeadershipDashboard(
  agents:List<Agent>,
  token:String,
  online:Boolean,
  openTasks:()->Unit,
+ openApprovals:()->Unit,
  openSayed:()->Unit,
- openSarah:()->Unit,
- logout:()->Unit
+ openSarah:()->Unit
 ){
  val sayed=agents.find{it.id=="chief_sayed"}
  val sarah=agents.find{it.id=="secretary_sarah"}
+ var recentTasks by remember{mutableStateOf<List<JSONObject>>(emptyList())}
+ var activeTasks by remember{mutableStateOf(0)}
+ var pendingApprovals by remember{mutableStateOf(0)}
+ LaunchedEffect(token,online){
+  if(token.isBlank()||!online)return@LaunchedEffect
+  try{
+   val response=ApiClient.request("GET","/v1/tasks",token=token)
+   activeTasks=response.optInt("activeTaskCount",0)
+   val rows=response.optJSONArray("tasks")
+   recentTasks=(0 until minOf(rows?.length()?:0,3)).mapNotNull{rows?.optJSONObject(it)}
+  }catch(_:Exception){}
+  try{
+   val rows=ApiClient.request("GET","/v1/approvals",token=token).optJSONArray("approvals")
+   pendingApprovals=(0 until (rows?.length()?:0)).count{rows?.optJSONObject(it)?.optString("status")=="pending"}
+  }catch(_:Exception){}
+ }
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(14.dp)){
-  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
-   Column(verticalArrangement=Arrangement.spacedBy(3.dp)){
-    Text("MY AGENTS  /  "+s("مركز القيادة","COMMAND CENTER"),color=cyan,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
-    Text(s("مساحة العمل الرئيسية","Your leadership workspace"),color=Color.White,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.ExtraBold)
-   }
-   Surface(color=if(online)Color(0xFF12352F) else Color(0xFF3A2A12),shape=RoundedCornerShape(50.dp)){
-    Text(if(online)s("متصل","ONLINE") else s("غير متصل","OFFLINE"),Modifier.padding(horizontal=11.dp,vertical=7.dp),color=if(online)green else Color(0xFFFFB36B),style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+  DsCard(Modifier.fillMaxWidth()){
+   Column(Modifier.fillMaxWidth().background(Ds.heroBrush).padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+    Text(greeting(),color=Ds.accent,style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.Bold)
+    Text(s("عايز تنجز إيه النهارده؟","What should we get done today?"),color=Ds.text,style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.ExtraBold)
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+     DsStat(activeTasks.toString(),s("مهام نشطة","Active tasks"),Ds.accent,Modifier.weight(1f))
+     DsStat(pendingApprovals.toString(),s("موافقات منتظرة","Pending approvals"),if(pendingApprovals>0)Ds.warn else Ds.ok,Modifier.weight(1f))
+     DsStat(agents.size.toString(),s("وكيل","Agents"),Ds.violet,Modifier.weight(1f))
+    }
    }
   }
-  Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF10243A)),shape=RoundedCornerShape(22.dp)){
-   Column(Modifier.fillMaxWidth().background(Brush.linearGradient(listOf(Color(0xFF153A57),Color(0xFF101D35),Color(0xFF211D43)))).padding(17.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
-    Text(s("قيادة أبسط. إنجاز أكثر.","TWO LEADERS. ONE WORKSPACE."),color=cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
-    Text(s("سيد يقود التنفيذ، وسارة تدير وتنظم أعمالك.","Sayed leads execution. Sarah manages and organizes your work."),color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-    Text(s("كل الوكلاء والتكاملات الحالية تظل تعمل في الخلفية ويمكن الوصول لأدواتها من مساحات العمل.","Your existing agents and integrations remain available through the two workspaces."),color=muted,style=MaterialTheme.typography.bodySmall)
+  if(pendingApprovals>0) DsCard(Modifier.fillMaxWidth(),onClick=openApprovals,container=Color(0xFF2A2012)){
+   Row(Modifier.fillMaxWidth().padding(15.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+    DsPill(pendingApprovals.toString(),Ds.warn)
+    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+     Text(s("إجراءات تنتظر موافقتك","Actions waiting for your approval"),color=Ds.text,fontWeight=FontWeight.SemiBold)
+     Text(s("راجعها ووافق أو ارفض قبل ما تتنفذ.","Review and approve or reject before they run."),color=Ds.muted,style=MaterialTheme.typography.bodySmall)
+    }
+    Chevron(Ds.warn)
    }
   }
   QuickCommand(token,openTasks)
+  DsSection(s("فريق القيادة","Leadership team"))
   if(sayed!=null) LeadershipCard(sayed,true,Modifier.fillMaxWidth(),openSayed)
   if(sarah!=null) LeadershipCard(sarah,false,Modifier.fillMaxWidth(),openSarah)
-  Text(s("الوكلاء المتخصصون والمجموعات والتكاملات ما زالت جزءًا من النظام.","Specialist agents, groups and integrations remain part of the system."),color=muted,style=MaterialTheme.typography.bodySmall)
-  TextButton(logout,Modifier.align(Alignment.End)){Text(s("تسجيل الخروج","SIGN OUT"),color=muted)}
+  DsSection(s("آخر المهام","Recent tasks"),s("عرض الكل","View all"),openTasks)
+  if(recentTasks.isEmpty()){
+   DsCard(Modifier.fillMaxWidth()){
+    Text(s("لسه مفيش مهام. اكتب أمر سريع بالأعلى وسيبهم يشتغلوا.","No tasks yet. Send a quick command above and let the team work."),Modifier.padding(16.dp),color=Ds.muted,style=MaterialTheme.typography.bodyMedium)
+   }
+  }else recentTasks.forEach{task->
+   val status=task.optString("status")
+   DsCard(Modifier.fillMaxWidth(),onClick=openTasks){
+    Row(Modifier.fillMaxWidth().padding(horizontal=15.dp,vertical=13.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+     Text(task.optString("title").ifBlank{s("مهمة بدون عنوان","Untitled task")},Modifier.weight(1f),color=Ds.text,maxLines=2,style=MaterialTheme.typography.bodyMedium)
+     DsPill(taskStatusLabel(status),taskStatusColor(status))
+    }
+   }
+  }
+  Spacer(Modifier.height(8.dp))
  }
 }
 
@@ -514,11 +632,20 @@ fun MyAgentsApp(){
  var busy by remember{mutableStateOf(false)}
  var status by remember{mutableStateOf<String?>(null)}
  var failed by remember{mutableStateOf(false)}
- Card(colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(21.dp)){
-  Column(Modifier.fillMaxWidth().padding(15.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
-   Text(s("أمر سريع","QUICK COMMAND"),color=cyan,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.Bold)
-   Text(s("اكتب أي مهمة وسيد هيخطط لها ويوزعها على الوكلاء المناسبين تلقائيًا.","Describe any task. Sayed plans it and delegates it to the right agents automatically."),color=muted,style=MaterialTheme.typography.bodySmall)
-   OutlinedTextField(value=prompt,onValueChange={prompt=it.take(4000)},modifier=Modifier.fillMaxWidth(),placeholder={Text(s("مثال: حلّل مشروعي واقترح تحسينات","e.g. Review my project and suggest improvements"),color=muted)},minLines=2,maxLines=5,enabled=!busy,shape=RoundedCornerShape(14.dp))
+ val suggestions=listOf(
+  s("لخّص حالة مهامي وإيه اللي محتاج متابعة","Summarize my tasks and what needs attention"),
+  s("راجع مشروعي على GitHub واقترح تحسينات","Review my GitHub project and suggest improvements"),
+  s("اعمل لي خطة أسبوعية مرتبة بالأولويات","Plan my week by priority"),
+  s("ابحث وجهّز لي ملخص عن آخر أخبار الذكاء الاصطناعي","Research and summarize the latest AI news")
+ )
+ DsCard(Modifier.fillMaxWidth()){
+  Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+   Row{DsPill(s("أمر سريع","QUICK COMMAND"),Ds.accent)}
+   Text(s("اكتب أي مهمة وسيد هيخطط لها ويوزعها على الوكلاء المناسبين تلقائيًا.","Describe any task. Sayed plans it and delegates it to the right agents automatically."),color=Ds.muted,style=MaterialTheme.typography.bodySmall)
+   Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+    suggestions.forEach{suggestion->DsChip(suggestion){if(!busy)prompt=suggestion}}
+   }
+   OutlinedTextField(value=prompt,onValueChange={prompt=it.take(4000)},modifier=Modifier.fillMaxWidth(),placeholder={Text(s("مثال: حلّل مشروعي واقترح تحسينات","e.g. Review my project and suggest improvements"),color=Ds.muted)},minLines=2,maxLines=5,enabled=!busy,shape=RoundedCornerShape(14.dp))
    Button(onClick={
     val text=prompt.trim()
     if(text.isNotBlank()&&!busy){
@@ -538,26 +665,24 @@ fun MyAgentsApp(){
     if(busy)CircularProgressIndicator(Modifier.size(19.dp),strokeWidth=2.dp) else Text(s("نفّذ الآن","RUN NOW"),fontWeight=FontWeight.Bold)
    }
    if(status!=null){
-    Text(status!!,color=if(failed)Color(0xFFFFB36B) else green,style=MaterialTheme.typography.bodySmall)
-    if(!failed)TextButton(onClick=openTasks,modifier=Modifier.align(Alignment.End)){Text(s("متابعة المهام","OPEN TASK TRACKER"),color=cyan)}
+    Text(status!!,color=if(failed)Ds.warn else Ds.ok,style=MaterialTheme.typography.bodySmall)
+    if(!failed)TextButton(onClick=openTasks,modifier=Modifier.align(Alignment.End)){Text(s("متابعة المهام","OPEN TASK TRACKER"),color=Ds.accent)}
    }
   }
  }
 }
 
 @Composable private fun LeadershipCard(agent:Agent,isSayed:Boolean,modifier:Modifier=Modifier,onClick:()->Unit){
- val accent=if(isSayed)cyan else Color(0xFFB69CFF)
- Card(modifier.clickable(onClick=onClick),colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(21.dp),elevation=CardDefaults.cardElevation(defaultElevation=5.dp)){
-  Row(Modifier.fillMaxWidth().padding(17.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(13.dp)){
-   Surface(color=if(isSayed)Color(0xFF12334A) else Color(0xFF2B2448),shape=RoundedCornerShape(17.dp),border=androidx.compose.foundation.BorderStroke(1.dp,accent.copy(alpha=.5f))){
-    Text(if(isSayed)"SY" else "SR",Modifier.padding(horizontal=19.dp,vertical=15.dp),color=accent,style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Black)
+ val accent=if(isSayed)Ds.accent else Ds.violet
+ DsCard(modifier,onClick=onClick){
+  Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+   DsAvatar(if(isSayed)"SY" else "SR",size=52.dp,brush=Brush.linearGradient(listOf(accent,accent.copy(alpha=0.55f))))
+   Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+    Text(if(isSayed)s("سيد","Sayed") else s("سارة","Sarah"),color=Ds.text,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.ExtraBold)
+    Text(if(isSayed)s("المدير التنفيذي • يخطط وينفذ","Executive lead • plans & executes") else s("السكرتيرة الشخصية • تنظّم وتتابع","Personal secretary • organizes & follows up"),color=accent,style=MaterialTheme.typography.labelMedium,fontWeight=FontWeight.SemiBold)
+    Text(if(isSayed)s("مشروعات وتوزيع مهام ومتابعة وكلاء وتسليم نتائج","Projects, delegation, agent tracking and delivery") else s("مهام ومواعيد وملخصات ومتابعة","Tasks, schedules, summaries and follow-ups"),color=Ds.muted,style=MaterialTheme.typography.bodySmall)
    }
-   Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
-    Text(if(isSayed)s("سيد","SAYED") else s("سارة","SARAH"),color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.ExtraBold)
-    Text(if(isSayed)s("المدير التنفيذي • التخطيط والتنفيذ","EXECUTIVE LEAD • PLAN & EXECUTE") else s("السكرتيرة الشخصية • التنظيم والمتابعة","PERSONAL SECRETARY • ORGANIZE & TRACK"),color=accent,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
-    Text(if(isSayed)s("المشروعات، توزيع المهام، متابعة الوكلاء وتسليم النتائج","Projects, delegation, agent tracking and delivery") else s("المهام، المواعيد، الملخصات والتنسيق المباشر مع سيد","Tasks, schedule, summaries and direct coordination with Sayed"),color=muted,style=MaterialTheme.typography.bodySmall)
-   }
-   Text("›",color=accent,style=MaterialTheme.typography.headlineMedium)
+   Chevron(accent)
   }
  }
 }
@@ -1238,7 +1363,16 @@ fun MyAgentsApp(){
 }
 
 @Composable private fun ActionTile(title:String,subtitle:String,modifier:Modifier,onClick:()->Unit){
- Card(modifier.clickable(onClick=onClick),colors=CardDefaults.cardColors(containerColor=panel2),shape=RoundedCornerShape(17.dp),elevation=CardDefaults.cardElevation(defaultElevation=3.dp)){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){Text(title,color=cyan,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelLarge);Text(subtitle,color=muted,style=MaterialTheme.typography.bodySmall)}}
+ DsCard(modifier,onClick=onClick){
+  Row(Modifier.fillMaxWidth().padding(horizontal=15.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+   Box(Modifier.width(4.dp).height(34.dp).background(Ds.brandBrush,CircleShape))
+   Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+    Text(title,color=Ds.text,style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold)
+    Text(subtitle,color=Ds.muted,style=MaterialTheme.typography.bodySmall)
+   }
+   Chevron()
+  }
+ }
 }
 @Composable private fun LeaderCard(name:String,role:String,modifier:Modifier,onClick:()->Unit){
  Card(modifier.clickable(onClick=onClick),colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(17.dp),elevation=CardDefaults.cardElevation(defaultElevation=4.dp)){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){Text(name,color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold);Text(role,color=muted,style=MaterialTheme.typography.bodySmall);Text(s("فتح المحادثة","OPEN CHAT"),color=cyan,style=MaterialTheme.typography.labelSmall)}}
@@ -1641,7 +1775,8 @@ fun MyAgentsApp(){
  val user=message.role=="user"
  Row(Modifier.fillMaxWidth(),horizontalArrangement=if(user)Arrangement.End else Arrangement.Start){
   Surface(
-   color=when{message.failed->Color(0xFF3A2028);user->Color(0xFF123B59);else->panel2},
+   color=when{message.failed->Color(0xFF3A2028);user->Color(0xFF173F66);else->Ds.surfaceHigh},
+   border=if(user||message.failed)null else BorderStroke(1.dp,Ds.line),
    shape=RoundedCornerShape(topStart=if(user)17.dp else 5.dp,topEnd=if(user)5.dp else 17.dp,bottomStart=17.dp,bottomEnd=17.dp),
    modifier=Modifier.fillMaxWidth(if(user)0.88f else 0.96f),
    shadowElevation=2.dp
@@ -1849,10 +1984,12 @@ private fun buildOperationsPdf(content:String):PdfDocument{
 }
 
 @Composable private fun PageHeader(title:String,back:()->Unit){
- Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-  TextButton(back){Text(s("رجوع","BACK"))}
-  Spacer(Modifier.width(8.dp))
-  Text(title,color=cyan,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+ Row(Modifier.fillMaxWidth().padding(bottom=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+  Surface(Modifier.size(40.dp).clip(CircleShape).clickable(onClick=back),color=Ds.surfaceHigh,shape=CircleShape,border=BorderStroke(1.dp,Ds.line)){
+   Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){
+    Text(if(LocalLayoutDirection.current==LayoutDirection.Rtl)"›" else "‹",color=Ds.text,style=MaterialTheme.typography.titleLarge)
+   }
+  }
+  Text(title,Modifier.weight(1f),color=Ds.text,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold,maxLines=2)
  }
- Spacer(Modifier.height(7.dp))
 }
