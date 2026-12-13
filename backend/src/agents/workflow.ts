@@ -3,6 +3,7 @@ import { NonRetryableError } from "cloudflare:workflows";
 import type { Env } from "../index";
 import { AGENTS, getAgent } from "./registry";
 import { runAgentForUser } from "./run";
+import { reflectOnTask } from "./reflection";
 import { retrieveAgentLessons } from "./memory";
 import { parseAgentPlanText, validateAgentPlan, type AgentPlanStep } from "./planner";
 
@@ -303,6 +304,15 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
           requiresUserRating: true
         }), new Date().toISOString(), taskId, userId).run();
         return { status: "completed" };
+      });
+      await step.do("self-reflect", async () => {
+        try {
+          const lessonsStored = await reflectOnTask(this.env, userId, taskId, taskPrompt, completed, finalResult);
+          return { lessonsStored };
+        } catch (reflectError) {
+          console.warn("Self-reflection skipped", { taskId, reason: reflectError instanceof Error ? reflectError.message.slice(0, 80) : "unknown_error" });
+          return { lessonsStored: 0 };
+        }
       });
       await step.do("cleanup-task-attachment-context", async () => {
         try {

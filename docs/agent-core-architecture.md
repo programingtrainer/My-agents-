@@ -29,3 +29,11 @@ Sarah can query only the authenticated user's own operational reports, recent ev
 
 ## Storage without R2
 See [storage-without-r2.md](./storage-without-r2.md). R2 is optional and is not bound in the Worker configuration. D1 is for structured records and small temporary extracted text only; it is not a binary file store.
+
+## Intelligence and self-learning
+
+- `agents/intelligence.ts` holds the shared operating principles, a playbook per agent group, the leader playbooks for Sayed and Sarah, model overrides and the reflection parser. Every agent prompt is built from these plus the agent's own instructions, memory and lessons.
+- After each completed task, `agents/reflection.ts` asks the coordinator to review the outcome and stores up to four short lessons per agent scope (`self-reflection` tag, confidence capped at 0.65 so explicit user ratings always weigh more). Lessons are sanitised (secrets and emails redacted), merged per scope, and pruned after 180 days.
+- Lessons and memories are retrieved by relevance for each new run, so the same mistakes are avoided and good methods are reused.
+- Agents may use up to six tool calls per run. Tool permissions, approvals and audit are unchanged.
+- Set `OPENAI_MODEL`, `GEMINI_MODEL` or `GROQ_MODEL` to use stronger models; output limit is 4096 tokens.

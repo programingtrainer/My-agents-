@@ -4,6 +4,7 @@ import { AGENTS, getAgent } from "./registry";
 import { decryptProviderKey } from "../security/provider-keys";
 import { retrieveAgentMemory, retrieveAgentLessons } from "./memory";
 import { detectLeadershipRecipient, extractLatestUserRequest, isExplicitExecutionRequest } from "./intent";
+import { OPERATING_PRINCIPLES, groupPlaybook, leaderPlaybook, pickModel, type ModelOverrides } from "./intelligence.ts";
 import { createDiscordApproval, createGitHubApproval, createSlackApproval, createTelegramApproval } from "../github/approvals";
 
 type Brain = "openai" | "gemini" | "groq";
@@ -14,7 +15,14 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
 
 type ResolvedBrain = { provider: Brain; key: string };
 
-async function resolveUserBrain(env: Env, userId: string, agentId: string): Promise<ResolvedBrain | null> {
+// Optional per-deployment model overrides (OPENAI_MODEL, GEMINI_MODEL, GROQ_MODEL).
+// Values are constant for a deployment, so a module-level copy is safe.
+let modelOverrides: ModelOverrides = {};
+export function configureModels(env: Env): void {
+  modelOverrides = { openai: env.OPENAI_MODEL, gemini: env.GEMINI_MODEL, groq: env.GROQ_MODEL };
+}
+
+export async function resolveUserBrain(env: Env, userId: string, agentId: string): Promise<ResolvedBrain | null> {
   if (!env.DB || !env.USER_KEYS_ENCRYPTION_KEY) return null;
   const [preferences, credentials] = await Promise.all([
     env.DB.prepare(
@@ -139,6 +147,9 @@ function roleInstructions(agentId: string, original: string, internalReply = fal
     : "";
   return [
     original,
+    OPERATING_PRINCIPLES,
+    leaderPlaybook(agentId),
+    groupPlaybook(group),
     sarahTools,
     leadershipTools,
     identity,
@@ -171,14 +182,14 @@ function roleInstructions(agentId: string, original: string, internalReply = fal
   ].join("\n\n");
 }
 
-async function callBrain(provider: Brain, key: string, system: string, prompt: string): Promise<{ text: string; model: string }> {
+export async function callBrain(provider: Brain, key: string, system: string, prompt: string, maxTokens = 4096): Promise<{ text: string; model: string }> {
   if (provider === "openai" || provider === "groq") {
-    const model = provider === "openai" ? "gpt-4o-mini" : "llama-3.3-70b-versatile";
+    const model = pickModel(provider, modelOverrides);
     const base = provider === "openai" ? "https://api.openai.com/v1/chat/completions" : "https://api.groq.com/openai/v1/chat/completions";
     const response = await fetch(base, {
       method: "POST",
       headers: { "authorization": "Bearer " + key, "content-type": "application/json" },
-      body: JSON.stringify({ model, temperature: 0.4, max_tokens: 1800,
+      body: JSON.stringify({ model, temperature: 0.4, max_tokens: maxTokens,
         messages: [{ role: "system", content: system }, { role: "user", content: prompt }] })
     });
     const raw = await response.text();
@@ -190,14 +201,14 @@ async function callBrain(provider: Brain, key: string, system: string, prompt: s
     return { text, model };
   }
 
-  const model = "gemini-2.5-flash";
+  const model = pickModel("gemini", modelOverrides);
   const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent", {
     method: "POST",
     headers: { "x-goog-api-key": key, "content-type": "application/json" },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.4, maxOutputTokens: 1800 }
+      generationConfig: { temperature: 0.4, maxOutputTokens: maxTokens }
     })
   });
   const raw = await response.text();
@@ -439,6 +450,7 @@ async function executeLeadershipMessage(
   const sender = getAgent(fromAgentId);
   const recipient = getAgent(to);
   if (!sender || !recipient || !recipient.enabled) throw new Error("agent_unavailable");
+  configureModels(env);
   const brain = await resolveUserBrain(env, userId, recipient.id);
   if (!brain) throw new Error("missing_recipient_brain_key");
   const { provider, key } = brain;
@@ -496,6 +508,7 @@ async function executeOperationsRead(env: Env, userId: string): Promise<Record<s
 
 export async function runAgentForUser(env: Env, userId: string, agentId: string, prompt: string, allowLeadershipOrchestration = true): Promise<Response> {
   if (!env.DB || !env.USER_KEYS_ENCRYPTION_KEY) return json({ error: "Secure AI execution is not configured on the server" }, 503);
+  configureModels(env);
   const agent = getAgent(agentId);
   if (!agent || !agent.enabled) return json({ error: "Agent is unavailable" }, 404);
   if (!prompt.trim() || prompt.length > 12000) return json({ error: "Enter a task between 1 and 12000 characters" }, 400);
@@ -577,7 +590,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
     const toolsUsed: string[] = [];
     const toolHistory: string[] = [];
     const executedCalls = new Set<string>();
-    const maxToolCalls = 4;
+    const maxToolCalls = 6;
     let toolCalls = 0;
 
     while (toolCalls < maxToolCalls) {
