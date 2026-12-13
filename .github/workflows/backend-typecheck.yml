@@ -11,6 +11,13 @@ on:
       - 'backend/**'
       - '.github/workflows/backend-typecheck.yml'
 
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-typecheck-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   typecheck:
     runs-on: ubuntu-latest
