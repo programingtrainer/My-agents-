@@ -1,12 +1,18 @@
 # Development Roadmap
 
-1. Establish Android and backend project foundations.
-2. Implement authentication, sessions and basic account security.
-3. Implement the provider interface and server-side secret configuration.
-4. Implement agent registry, per-agent permissions and approval flow.
-5. Build the Android setup wizard and dashboard.
-6. Add the first complete end-to-end agent workflow.
-7. Add the remaining agent centers incrementally with tests and documentation.
-8. Add deployment automation, monitoring and security review.
+## Done
+1. Android and backend foundations.
+2. Authentication, sessions and account security.
+3. Provider interface, per-user key encryption and routing.
+4. Agent registry, permissions and approval flow.
+5. End-to-end task workflow with memory, learning and recovery.
+6. CI/CD for typecheck, tests, APK and Worker deployment.
+
+## Next
+1. Android task, approval and report screens.
+2. Commit `package-lock.json` and use `npm ci` in CI.
+3. Edge rate limiting and a security review before public launch.
+4. Release signing and a tagged release pipeline for the APK.
+5. Additional integrations, validated one at a time.
 
 Do not enable all integrations or agents at once. Validate each capability in isolation before expanding access.
