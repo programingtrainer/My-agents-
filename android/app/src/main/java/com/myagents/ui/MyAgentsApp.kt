@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.myagents.ui
 
 // Android build verification after chat and dashboard UI updates.
@@ -19,6 +21,8 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -1108,16 +1112,25 @@ private fun taskStatusColor(status:String):Color=when(status){
    else LazyColumn(Modifier.fillMaxSize(),state=listState,verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(vertical=5.dp)){
     items(messages,key={it.id}){message->
      val user=message.role=="user"
+     var menuOpen by remember{mutableStateOf(false)}
      val speaker=if(user)s("أنت","YOU") else if(message.agentId=="chief_sayed")"Sayed" else group.agents.firstOrNull{it.first==message.agentId}?.second?:message.agentId?:s("الإيجينت","AGENT")
      Row(Modifier.fillMaxWidth(),horizontalArrangement=if(user)Arrangement.End else Arrangement.Start){
-      Surface(color=if(user)Color(0xFF123B59) else panel2,shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth(if(user)0.92f else 1f)){
+      Surface(color=if(user)Color(0xFF123B59) else panel2,shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth(if(user)0.92f else 1f).clip(RoundedCornerShape(14.dp)).combinedClickable(onClick={},onLongClick={menuOpen=true})){
        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
         Text(speaker,color=if(user)Color(0xFF8DE0FF) else cyan,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelSmall)
         Text(message.content,color=Color.White,style=MaterialTheme.typography.bodySmall)
-        if(!message.id.startsWith("local-"))TextButton({
-         messages=messages.filterNot{it.id==message.id}
-         scope.launch{ try{ ApiClient.request("DELETE","/v1/groups/"+group.id+"/chat/messages/"+message.id,null,token) }catch(e:Exception){ error=e.message; load() } }
-        },contentPadding=PaddingValues(horizontal=6.dp,vertical=0.dp)){Text(s("حذف","Delete"),color=Color(0xFFFF8A80),style=MaterialTheme.typography.labelSmall)}
+        DropdownMenu(expanded=menuOpen,onDismissRequest={menuOpen=false}){
+         DropdownMenuItem(text={Text(s("نسخ","Copy"))},onClick={
+          menuOpen=false
+          val cm=context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+          cm.setPrimaryClip(android.content.ClipData.newPlainText("message",message.content))
+         })
+         if(!message.id.startsWith("local-"))DropdownMenuItem(text={Text(s("حذف","Delete"),color=Color(0xFFFF8A80))},onClick={
+          menuOpen=false
+          messages=messages.filterNot{it.id==message.id}
+          scope.launch{ try{ ApiClient.request("DELETE","/v1/groups/"+group.id+"/chat/messages/"+message.id,null,token) }catch(e:Exception){ error=e.message; load() } }
+         })
+        }
        }
       }
      }
@@ -1176,6 +1189,8 @@ private fun taskStatusColor(status:String):Color=when(status){
  val activeTaskLimit=3
  var taskDetail by remember{mutableStateOf<JSONObject?>(null)}
  var historyLoading by remember{mutableStateOf(false)}
+ var confirmClearHistory by remember{mutableStateOf(false)}
+ fun prettyAgent(id:String)=id.replace('_',' ').trim().replaceFirstChar{it.uppercase()}
 
  suspend fun loadHistory(){
   historyLoading=true
@@ -1291,26 +1306,51 @@ private fun taskStatusColor(status:String):Color=when(status){
  val completed=liveProgress?.optInt("completed",0)?:0
  val running=liveProgress?.optInt("running",0)?:0
  val failed=liveProgress?.optInt("failed",0)?:0
+ if(confirmClearHistory)AlertDialog(
+  onDismissRequest={confirmClearHistory=false},
+  title={Text(s("حذف سجل المهام؟","Clear task history?"))},
+  text={Text(s("هتتمسح كل المهام المكتملة والفاشلة. المهام الشغالة مش هتتأثر، والدروس اللي الإيجنتس اتعلموها هتفضل.","Completed and failed tasks will be removed. Running tasks and learned lessons are kept."))},
+  confirmButton={TextButton({
+   confirmClearHistory=false
+   scope.launch{
+    try{
+     ApiClient.request("DELETE","/v1/tasks",null,token)
+     taskId=null;taskDetail=null;result=null;agentReports=emptyList()
+     note=s("تم حذف السجل.","History cleared.")
+     loadHistory()
+    }catch(e:Exception){note=e.message}
+   }
+  }){Text(s("حذف","DELETE"),color=Ds.danger)}},
+  dismissButton={TextButton({confirmClearHistory=false}){Text(s("إلغاء","CANCEL"))}}
+ )
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-  PageHeader(s("مركز تنفيذ المهام","MULTI-AGENT TASK CENTER"),back)
-  Text(s("سيد يخطط للمهمة ويختار الوكلاء المتخصصين ويمرر نتائجهم لبعض ثم يجمع الإجابة.","Sayed plans the task, selects specialists, shares their findings, and synthesizes the result."),color=muted,style=MaterialTheme.typography.bodySmall)
-  if(attachments.isNotEmpty()){
-   Text(s("الملفات المختارة","SELECTED ATTACHMENTS"),color=cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
-   attachments.forEach{file->Row(Modifier.fillMaxWidth().background(panel2,RoundedCornerShape(10.dp)).padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){Text(file.name,Modifier.weight(1f),color=Color.White,style=MaterialTheme.typography.bodySmall,maxLines=1);TextButton({attachments=attachments.filterNot{it.uri==file.uri};attachmentNotice=null},contentPadding=PaddingValues(4.dp)){Text("×",color=muted)}}}
+  PageHeader(s("مركز المهام","Task center"),back)
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+   DsStat("$activeTaskCount/$activeTaskLimit",s("مهام نشطة","Active"),if(activeTaskCount>=activeTaskLimit)Ds.warn else Ds.accent,Modifier.weight(1f))
+   DsStat(taskHistory.count{it.optString("status")=="completed"}.toString(),s("مكتملة","Done"),Ds.ok,Modifier.weight(1f))
+   DsStat(taskHistory.count{it.optString("status")=="failed"}.toString(),s("فشلت","Failed"),Ds.danger,Modifier.weight(1f))
   }
-  if(attachmentNotice!=null)Text(attachmentNotice!!,color=Color(0xFFFFC46B),style=MaterialTheme.typography.bodySmall)
-  OutlinedTextField(prompt,{prompt=it},Modifier.fillMaxWidth(),label={Text(s("اكتب المهمة","Describe your task"))},minLines=4,maxLines=7,shape=RoundedCornerShape(13.dp))
-  OutlinedButton({attachmentPicker.launch(arrayOf("*/*"))},Modifier.fillMaxWidth(),enabled=!busy,shape=RoundedCornerShape(12.dp)){Text("+ "+s("إضافة ملفات نصية","ADD TEXT FILES"),color=cyan)}
-  Text(s("المهام النشطة: $activeTaskCount / $activeTaskLimit","Active tasks: $activeTaskCount / $activeTaskLimit"),color=if(activeTaskCount>=activeTaskLimit)Color(0xFFFFB36B) else muted,style=MaterialTheme.typography.bodySmall)
-  if(activeTaskCount>=activeTaskLimit)Text(s("وصلت للحد الأقصى. انتظر انتهاء مهمة قبل بدء مهمة جديدة.","You have reached the limit. Wait for a task to finish before starting another."),color=Color(0xFFFFB36B),style=MaterialTheme.typography.bodySmall)
-  Button({runTask()},Modifier.fillMaxWidth(),enabled=!busy&&(prompt.isNotBlank()||attachments.isNotEmpty())&&activeTaskCount<activeTaskLimit,shape=RoundedCornerShape(13.dp)){
-   if(busy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp,color=Color.White) else Text(s("ابدأ تنفيذ المهمة","RUN TASK"))
+  DsCard(Modifier.fillMaxWidth()){
+   Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+    Text(s("مهمة جديدة في الخلفية","New background task"),color=Ds.text,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleSmall)
+    Text(s("للشغل الطويل اللي يحتاج أكتر من إيجنت. للأسئلة والشغل العادي كلّم سيد أو سارة في الشات مباشرة.","For long multi-agent work. For everyday requests just chat with Sayed or Sarah."),color=Ds.muted,style=MaterialTheme.typography.bodySmall)
+    attachments.forEach{file->Row(Modifier.fillMaxWidth().background(Ds.surfaceHigh,RoundedCornerShape(10.dp)).padding(start=10.dp),verticalAlignment=Alignment.CenterVertically){Text(file.name,Modifier.weight(1f),color=Ds.text,style=MaterialTheme.typography.bodySmall,maxLines=1);TextButton({attachments=attachments.filterNot{it.uri==file.uri};attachmentNotice=null},contentPadding=PaddingValues(8.dp)){Text("×",color=Ds.muted)}}}
+    if(attachmentNotice!=null)Text(attachmentNotice!!,color=Ds.warn,style=MaterialTheme.typography.bodySmall)
+    OutlinedTextField(prompt,{prompt=it},Modifier.fillMaxWidth(),placeholder={Text(s("اكتب المهمة بالتفصيل...","Describe the task..."))},minLines=3,maxLines=7,shape=RoundedCornerShape(14.dp))
+    if(activeTaskCount>=activeTaskLimit)Text(s("وصلت للحد الأقصى (3). استنى مهمة تخلص.","Limit reached (3). Wait for a task to finish."),color=Ds.warn,style=MaterialTheme.typography.bodySmall)
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+     OutlinedButton({attachmentPicker.launch(arrayOf("*/*"))},enabled=!busy,shape=RoundedCornerShape(12.dp)){Text("+ "+s("ملفات","Files"),color=Ds.accent)}
+     Button({runTask()},Modifier.weight(1f),enabled=!busy&&(prompt.isNotBlank()||attachments.isNotEmpty())&&activeTaskCount<activeTaskLimit,shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(vertical=12.dp)){
+      if(busy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp,color=Color.White) else Text(s("ابدأ التنفيذ","Run task"),fontWeight=FontWeight.Bold)
+     }
+    }
+   }
   }
   if(taskId!=null && taskDetail?.optJSONObject("task")?.optString("status") !in listOf("completed","failed")){
    Surface(color=Color(0xFF10243A),shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth()){
     Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
      Text(s("مراقبة التنفيذ","LIVE TASK MONITOR"),color=cyan,fontWeight=FontWeight.Bold)
-     Text(if(taskId==null)s("جارٍ إنشاء المهمة والتخطيط...","Creating task and planning...") else s("المهمة: "+taskId!!.take(8),"Task: "+taskId!!.take(8)),color=Color.White)
+     Text(taskDetail?.optJSONObject("task")?.optString("title")?.takeIf{it.isNotBlank()}?:s("جارٍ التخطيط...","Planning..."),color=Color.White,maxLines=2)
      Text(s("مكتمل: $completed / $total  •  قيد التنفيذ: $running  •  فشل: $failed","Completed: $completed / $total  •  Running: $running  •  Failed: $failed"),color=muted,style=MaterialTheme.typography.bodySmall)
      if(total==0)LinearProgressIndicator(Modifier.fillMaxWidth()) else LinearProgressIndicator(progress=completed.toFloat()/total.toFloat(),modifier=Modifier.fillMaxWidth())
     }
@@ -1352,7 +1392,7 @@ private fun taskStatusColor(status:String):Color=when(status){
      val step=steps?.optJSONObject(index)?:return@forEach
      Surface(color=panel2,shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()){
       Column(Modifier.padding(11.dp),verticalArrangement=Arrangement.spacedBy(3.dp)){
-       Text(step.optString("agent_id"),color=Color.White,fontWeight=FontWeight.SemiBold)
+       Text(prettyAgent(step.optString("agent_id")),color=Color.White,fontWeight=FontWeight.SemiBold)
        Text(step.optString("status")+"  •  "+s("المحاولة ","Attempt ")+step.optInt("attemptCount",step.optInt("attempt_count",0)),color=if(step.optString("status")=="completed")green else muted,style=MaterialTheme.typography.bodySmall)
        val error=step.optString("error")
        if(error.isNotBlank()&&error!="null")Text(error,color=Color(0xFFFFB36B),style=MaterialTheme.typography.bodySmall)
@@ -1371,7 +1411,7 @@ private fun taskStatusColor(status:String):Color=when(status){
     agentReports.forEachIndexed{index,report->
      Surface(color=panel2,shape=RoundedCornerShape(13.dp),modifier=Modifier.fillMaxWidth()){
       Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-       Text((index+1).toString()+". "+report.first,color=cyan,fontWeight=FontWeight.Bold)
+       Text((index+1).toString()+". "+prettyAgent(report.first),color=cyan,fontWeight=FontWeight.Bold)
        Text(report.second,color=Color.White,style=MaterialTheme.typography.bodySmall)
       }
      }
@@ -1384,20 +1424,28 @@ private fun taskStatusColor(status:String):Color=when(status){
    }
   }
   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-   Text(s("سجل المهام","TASK HISTORY"),color=cyan,fontWeight=FontWeight.Bold)
-   TextButton({scope.launch{runCatching{loadHistory()}.onFailure{note=it.message}}},enabled=!historyLoading){Text(if(historyLoading)s("تحديث...","REFRESHING...") else s("تحديث","REFRESH"),color=cyan)}
+   Text(s("سجل المهام","History"),color=Ds.text,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+   Row{
+    TextButton({scope.launch{runCatching{loadHistory()}.onFailure{note=it.message}}},enabled=!historyLoading){Text(if(historyLoading)s("تحديث...","Refreshing...") else s("تحديث","Refresh"),color=Ds.accent)}
+    TextButton({confirmClearHistory=true},enabled=taskHistory.any{it.optString("status")=="completed"||it.optString("status")=="failed"}){Text(s("حذف السجل","Clear history"),color=Ds.danger,fontWeight=FontWeight.Bold)}
+   }
   }
   if(taskHistory.isEmpty()){
-   Text(s("لا توجد مهام سابقة حتى الآن.","No previous tasks yet."),color=muted,style=MaterialTheme.typography.bodySmall)
+   Text(s("لا توجد مهام سابقة حتى الآن.","No previous tasks yet."),color=Ds.muted,style=MaterialTheme.typography.bodySmall)
   }else{
-   taskHistory.take(20).forEach{item->
+   taskHistory.take(30).forEach{item->
     val id=item.optString("id")
     val status=item.optString("status")
-    Card(Modifier.fillMaxWidth().clickable{openTask(id)},colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(13.dp)){
-     Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-      Text(item.optString("title"),color=Color.White,fontWeight=FontWeight.SemiBold,maxLines=2)
-      Text(status+"  •  "+item.optInt("completed_steps",0)+"/"+item.optInt("total_steps",0)+" "+s("خطوة مكتملة","steps completed"),color=if(status=="completed")green else if(status=="failed")Color(0xFFFFB36B) else cyan,style=MaterialTheme.typography.bodySmall)
-      Text(s("اضغط لعرض التفاصيل","Tap to inspect details"),color=muted,style=MaterialTheme.typography.labelSmall)
+    DsCard(Modifier.fillMaxWidth(),onClick={openTask(id)}){
+     Row(Modifier.padding(13.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+      Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
+       Text(item.optString("title"),color=Ds.text,fontWeight=FontWeight.SemiBold,maxLines=2)
+       val total=item.optInt("total_steps",0)
+       val done=item.optInt("completed_steps",0)
+       if(total>0)LinearProgressIndicator(progress=done.toFloat()/total.toFloat(),modifier=Modifier.fillMaxWidth(),color=taskStatusColor(status),trackColor=Ds.line)
+       Text(s("$done من $total خطوة","$done of $total steps"),color=Ds.muted,style=MaterialTheme.typography.labelSmall)
+      }
+      DsPill(taskStatusLabel(status),taskStatusColor(status))
      }
     }
    }
@@ -1926,12 +1974,13 @@ private fun taskStatusColor(status:String):Color=when(status){
 }
 @Composable private fun ChatBubble(message:ChatMessage,isLast:Boolean=false,busy:Boolean=false,onCopy:()->Unit={},onEdit:()->Unit={},onDelete:()->Unit={},onRegenerate:()->Unit={}){
  val user=message.role=="user"
+ var menuOpen by remember{mutableStateOf(false)}
  Row(Modifier.fillMaxWidth(),horizontalArrangement=if(user)Arrangement.End else Arrangement.Start){
   Surface(
    color=when{message.failed->Color(0xFF3A2028);user->Color(0xFF173F66);else->Ds.surfaceHigh},
    border=if(user||message.failed)null else BorderStroke(1.dp,Ds.line),
    shape=RoundedCornerShape(topStart=if(user)17.dp else 5.dp,topEnd=if(user)5.dp else 17.dp,bottomStart=17.dp,bottomEnd=17.dp),
-   modifier=Modifier.fillMaxWidth(if(user)0.88f else 0.96f),
+   modifier=Modifier.fillMaxWidth(if(user)0.88f else 0.96f).clip(RoundedCornerShape(17.dp)).combinedClickable(onClick={},onLongClick={if(!message.pending&&!message.failed)menuOpen=true}),
    shadowElevation=2.dp
   ){
    Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
@@ -1943,14 +1992,11 @@ private fun taskStatusColor(status:String):Color=when(status){
     Text(message.content,color=Color.White,style=MaterialTheme.typography.bodyMedium)
     if(message.failed)Text(s("صحّح المشكلة الظاهرة بالأعلى ثم اضغط إرسال لإعادة المحاولة.","Fix the error above, then press Send to retry."),color=Color(0xFFFFB7B0),style=MaterialTheme.typography.labelSmall)
     if(!user&&message.provider!=null)Text(listOfNotNull(message.provider,message.model).joinToString("  •  "),color=muted,style=MaterialTheme.typography.labelSmall)
-    if(!message.pending&&!message.failed){
-     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(2.dp)){
-      val pad=PaddingValues(horizontal=8.dp,vertical=2.dp)
-      TextButton(onCopy,contentPadding=pad){Text(s("نسخ","Copy"),color=muted,style=MaterialTheme.typography.labelSmall)}
-      if(user)TextButton(onEdit,enabled=!busy,contentPadding=pad){Text(s("تعديل","Edit"),color=muted,style=MaterialTheme.typography.labelSmall)}
-      if(!user&&isLast)TextButton(onRegenerate,enabled=!busy,contentPadding=pad){Text(s("إعادة","Retry"),color=muted,style=MaterialTheme.typography.labelSmall)}
-      TextButton(onDelete,enabled=!busy,contentPadding=pad){Text(s("حذف","Delete"),color=Color(0xFFFF8A80),style=MaterialTheme.typography.labelSmall)}
-     }
+    DropdownMenu(expanded=menuOpen,onDismissRequest={menuOpen=false}){
+     DropdownMenuItem(text={Text(s("نسخ","Copy"))},onClick={menuOpen=false;onCopy()})
+     if(user)DropdownMenuItem(text={Text(s("تعديل","Edit"))},enabled=!busy,onClick={menuOpen=false;onEdit()})
+     if(!user&&isLast)DropdownMenuItem(text={Text(s("إعادة توليد","Regenerate"))},enabled=!busy,onClick={menuOpen=false;onRegenerate()})
+     DropdownMenuItem(text={Text(s("حذف","Delete"),color=Color(0xFFFF8A80))},enabled=!busy,onClick={menuOpen=false;onDelete()})
     }
    }
   }

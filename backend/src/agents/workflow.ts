@@ -186,12 +186,13 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
       });
 
       const completed: AgentResult[] = [];
+      const failedAgents: string[] = [];
       const groups = [...new Set(plan.map((item) => item.parallelGroup))];
       for (const parallelGroup of groups) {
         const batch = plan.map((item, index) => ({ ...item, sequence: index + 1 }))
           .filter((item) => item.parallelGroup === parallelGroup);
         const priorContext = completed.map((item) => "Agent " + item.agentName + " (" + item.agentId + ") result:\n" + item.result).join("\n\n");
-        const outputs = await Promise.all(batch.map((item) => step.do<AgentResult>(
+        const settled = await Promise.all(batch.map((item) => step.do<AgentResult>(
           "specialist-" + item.sequence,
           retryConfig,
           async (ctx) => {
@@ -264,7 +265,14 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
               throw error;
             }
           }
-        )));
+        ).catch((stepError: unknown) => {
+          // One specialist failing (after its retry) must not sink the whole task.
+          failedAgents.push(getAgent(item.agentId)?.name || item.agentId);
+          console.warn("Specialist failed; continuing without it", { taskId, agentId: item.agentId, reason: stepError instanceof Error ? stepError.message.slice(0, 100) : "unknown" });
+          return null;
+        })));
+        const outputs = settled.filter((entry): entry is AgentResult => entry !== null);
+        if (!outputs.length) throw new Error("all_specialists_failed");
         completed.push(...outputs);
       }
 
@@ -277,11 +285,14 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
           "Synthesize specialist outputs into one accurate response to the original task.",
           "Review task coverage, contradictions, unsupported claims, uncertainty, and missing evidence.",
           "Separate confirmed findings from assumptions and unresolved items. Never claim external actions happened without evidence.",
+          failedAgents.length
+            ? "These specialists could not finish: " + failedAgents.join(", ") + ". Say plainly, in the user's language, which part is missing because of that, and answer with what you do have."
+            : "",
           "Original user task:\n" + taskPrompt,
           "Specialist outputs:\n" + completed.map((item) =>
             "Agent: " + item.agentName + " (" + item.agentId + ")\nObjective: " + item.objective + "\nResult:\n" + item.result
           ).join("\n\n")
-        ].join("\n\n");
+        ].filter(Boolean).join("\n\n");
         const response = await runAgentForUser(this.env, userId, "chief_sayed", synthesisPrompt, false);
         const data = await response.json() as Record<string, unknown>;
         if (!response.ok || typeof data.result !== "string") {
