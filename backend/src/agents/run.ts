@@ -4,6 +4,7 @@ import { AGENTS, getAgent } from "./registry";
 import { decryptProviderKey } from "../security/provider-keys";
 import { retrieveAgentMemory, retrieveAgentLessons } from "./memory";
 import { detectLeadershipRecipient, extractLatestUserRequest, isExplicitExecutionRequest } from "./intent";
+import { sanitizeUserFacing, OPERATING_PRINCIPLES, groupPlaybook, leaderPlaybook, pickModel, type ModelOverrides } from "./intelligence.ts";
 import { createDiscordApproval, createGitHubApproval, createSlackApproval, createTelegramApproval } from "../github/approvals";
 
 type Brain = "openai" | "gemini" | "groq";
@@ -12,9 +13,17 @@ const json = (data: unknown, status = 200) => new Response(JSON.stringify(data),
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
 
-type ResolvedBrain = { provider: Brain; key: string };
+import { listModels, rankModels, classifyFailure, shouldTryNextModel, shouldFailover, failureMessage } from "../providers/model-discovery.ts";
+type ResolvedBrain = { provider: Brain; key: string; fallbacks?: Array<{ provider: Brain; key: string }> };
 
-async function resolveUserBrain(env: Env, userId: string, agentId: string): Promise<ResolvedBrain | null> {
+// Optional per-deployment model overrides (OPENAI_MODEL, GEMINI_MODEL, GROQ_MODEL).
+// Values are constant for a deployment, so a module-level copy is safe.
+let modelOverrides: ModelOverrides = {};
+export function configureModels(env: Env): void {
+  modelOverrides = { openai: env.OPENAI_MODEL, gemini: env.GEMINI_MODEL, groq: env.GROQ_MODEL };
+}
+
+export async function resolveUserBrain(env: Env, userId: string, agentId: string): Promise<ResolvedBrain | null> {
   if (!env.DB || !env.USER_KEYS_ENCRYPTION_KEY) return null;
   const [preferences, credentials] = await Promise.all([
     env.DB.prepare(
@@ -29,6 +38,7 @@ async function resolveUserBrain(env: Env, userId: string, agentId: string): Prom
   const saved = new Map((credentials.results || []).map((row) => [row.provider, row]));
   const order = [...new Set([preferredAgent, preferredGlobal, "openai", "gemini", "groq"]
     .filter((provider): provider is string => typeof provider === "string" && brains.has(provider as Brain)))];
+  const usable: Array<{ provider: Brain; key: string }> = [];
   for (const providerName of order) {
     const credential = saved.get(providerName);
     if (!credential) continue;
@@ -36,7 +46,7 @@ async function resolveUserBrain(env: Env, userId: string, agentId: string): Prom
       const key = await decryptProviderKey(
         credential.encrypted_key, credential.iv, userId, providerName as Brain, env.USER_KEYS_ENCRYPTION_KEY
       );
-      return { provider: providerName as Brain, key };
+      usable.push({ provider: providerName as Brain, key });
     } catch (error) {
       console.warn("Could not decrypt a configured AI provider key", {
         provider: providerName,
@@ -44,7 +54,8 @@ async function resolveUserBrain(env: Env, userId: string, agentId: string): Prom
       });
     }
   }
-  return null;
+  if (!usable.length) return null;
+  return { ...usable[0], fallbacks: usable.slice(1) };
 }
 
 type ToolAuditStatus = "succeeded" | "failed" | "denied";
@@ -139,6 +150,9 @@ function roleInstructions(agentId: string, original: string, internalReply = fal
     : "";
   return [
     original,
+    OPERATING_PRINCIPLES,
+    leaderPlaybook(agentId),
+    groupPlaybook(group),
     sarahTools,
     leadershipTools,
     identity,
@@ -171,14 +185,13 @@ function roleInstructions(agentId: string, original: string, internalReply = fal
   ].join("\n\n");
 }
 
-async function callBrain(provider: Brain, key: string, system: string, prompt: string): Promise<{ text: string; model: string }> {
+async function callModel(provider: Brain, key: string, model: string, system: string, prompt: string, maxTokens: number): Promise<{ text: string; model: string }> {
   if (provider === "openai" || provider === "groq") {
-    const model = provider === "openai" ? "gpt-4o-mini" : "llama-3.3-70b-versatile";
     const base = provider === "openai" ? "https://api.openai.com/v1/chat/completions" : "https://api.groq.com/openai/v1/chat/completions";
     const response = await fetch(base, {
       method: "POST",
       headers: { "authorization": "Bearer " + key, "content-type": "application/json" },
-      body: JSON.stringify({ model, temperature: 0.4, max_tokens: 1800,
+      body: JSON.stringify({ model, temperature: 0.4, max_tokens: maxTokens,
         messages: [{ role: "system", content: system }, { role: "user", content: prompt }] })
     });
     const raw = await response.text();
@@ -190,14 +203,13 @@ async function callBrain(provider: Brain, key: string, system: string, prompt: s
     return { text, model };
   }
 
-  const model = "gemini-2.5-flash";
   const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent", {
     method: "POST",
     headers: { "x-goog-api-key": key, "content-type": "application/json" },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.4, maxOutputTokens: 1800 }
+      generationConfig: { temperature: 0.4, maxOutputTokens: maxTokens }
     })
   });
   const raw = await response.text();
@@ -209,6 +221,72 @@ async function callBrain(provider: Brain, key: string, system: string, prompt: s
   return { text, model };
 }
 
+// Models the user's own key can really use, discovered once per isolate and cached.
+const modelCache = new Map<string, { models: string[]; at: number }>();
+const MODEL_CACHE_MS = 30 * 60 * 1000;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function candidateModels(provider: Brain, key: string, forceRefresh: boolean): Promise<string[]> {
+  const override = modelOverrides[provider];
+  if (override) return [override];
+  const cacheKey = provider + ":" + key.length + ":" + key.slice(-6);
+  const cached = modelCache.get(cacheKey);
+  if (!forceRefresh && cached && Date.now() - cached.at < MODEL_CACHE_MS) return cached.models;
+  let models: string[] = [];
+  try { models = rankModels(provider, await listModels(provider, key)); }
+  catch (error) { console.warn("Model discovery failed", { provider, reason: error instanceof Error ? error.message.slice(0, 120) : "unknown" }); }
+  const fallback = pickModel(provider, modelOverrides);
+  const merged = models.length ? models.slice(0, 4) : [fallback];
+  if (models.length) modelCache.set(cacheKey, { models: merged, at: Date.now() });
+  return merged;
+}
+
+/** One provider, with model discovery, model fallback and short retries. */
+export async function callBrain(provider: Brain, key: string, system: string, prompt: string, maxTokens = 4096): Promise<{ text: string; model: string }> {
+  let models = await candidateModels(provider, key, false);
+  let refreshed = false;
+  let lastError: Error = new Error(provider + "_provider_error_404:no_model_available");
+  for (let i = 0; i < models.length && i < 4; i++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await callModel(provider, key, models[i], system, prompt, maxTokens);
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error("unknown_error");
+        const kind = classifyFailure(lastError.message);
+        if (kind === "model_not_found" && !refreshed && !modelOverrides[provider]) {
+          refreshed = true;
+          const fresh = await candidateModels(provider, key, true);
+          if (fresh.length && fresh[0] !== models[i]) { models = fresh; i = -1; }
+          break;
+        }
+        if ((kind === "overloaded" || kind === "rate_limited") && attempt === 0) { await sleep(700); continue; }
+        if (!shouldTryNextModel(kind)) throw lastError;
+        break;
+      }
+    }
+  }
+  throw lastError;
+}
+
+/** Tries the preferred provider, then the user's other configured providers. */
+export async function callBrainResilient(
+  brain: ResolvedBrain, system: string, prompt: string, maxTokens = 4096
+): Promise<{ text: string; model: string; provider: Brain }> {
+  const chain = [{ provider: brain.provider, key: brain.key }, ...(brain.fallbacks || [])];
+  let firstError: Error | null = null;
+  for (const item of chain) {
+    try {
+      const out = await callBrain(item.provider, item.key, system, prompt, maxTokens);
+      return { ...out, provider: item.provider };
+    } catch (error) {
+      const err = error instanceof Error ? error : new Error("unknown_error");
+      console.warn("AI provider attempt failed", { provider: item.provider, kind: classifyFailure(err.message), reason: err.message.slice(0, 140) });
+      if (!firstError) firstError = err;
+      if (!shouldFailover(classifyFailure(err.message))) throw err;
+    }
+  }
+  throw firstError || new Error("missing_brain_key");
+}
 
 type ToolCall = { tool: string; arguments: Record<string, unknown> };
 
@@ -340,8 +418,13 @@ async function executeTaskStatus(
   args: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
   if (!env.DB) throw new Error("task_storage_unavailable");
-  const taskId = typeof args.taskId === "string" ? args.taskId.trim() : "";
-  if (!/^[a-f0-9-]{36}$/i.test(taskId)) throw new Error("invalid_task_id");
+  let taskId = typeof args.taskId === "string" ? args.taskId.trim() : "";
+  if (!taskId) {
+    // No ID given (the user just asks "how is the task going?"): use the most recent task.
+    const latest = await env.DB.prepare("SELECT id FROM agent_tasks WHERE user_id = ? ORDER BY created_at DESC LIMIT 1").bind(userId).first<{ id: string }>();
+    taskId = latest?.id || "";
+  }
+  if (!/^[a-f0-9-]{36}$/i.test(taskId)) throw new Error(taskId ? "invalid_task_id" : "task_not_found");
   const task = await env.DB.prepare(
     "SELECT id, title, status, result, plan_json, created_at, updated_at FROM agent_tasks WHERE id = ? AND user_id = ?"
   ).bind(taskId, userId).first<{
@@ -397,6 +480,17 @@ async function executeTaskCreate(
     ? args.title.trim().slice(0, 120)
     : prompt.slice(0, 100);
   if (!prompt || prompt.length > 5000) throw new Error("invalid_task_arguments");
+  // Never start the same work twice: reuse a matching task that is still active.
+  const existing = await env.DB.prepare(
+    "SELECT id, title, status FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running') AND (lower(title) = lower(?) OR substr(prompt, 1, 160) = substr(?, 1, 160)) ORDER BY created_at DESC LIMIT 1"
+  ).bind(userId, title, prompt).first<{ id: string; title: string; status: string }>();
+  if (existing) {
+    return {
+      taskId: existing.id, status: existing.status, title: existing.title, createdBy, coordinator: "chief_sayed",
+      delegated: true, duplicate: true,
+      message: "This task is already running; no new task was created. Report its progress instead."
+    };
+  }
   const taskId = crypto.randomUUID();
   const now = new Date().toISOString();
   const inserted = await env.DB.prepare(
@@ -439,9 +533,9 @@ async function executeLeadershipMessage(
   const sender = getAgent(fromAgentId);
   const recipient = getAgent(to);
   if (!sender || !recipient || !recipient.enabled) throw new Error("agent_unavailable");
+  configureModels(env);
   const brain = await resolveUserBrain(env, userId, recipient.id);
   if (!brain) throw new Error("missing_recipient_brain_key");
-  const { provider, key } = brain;
   const [memory, lessons] = await Promise.all([
     retrieveAgentMemory(env, userId, recipient.id, recipient.group, message),
     retrieveAgentLessons(env, userId, recipient.id, recipient.group, message)
@@ -453,7 +547,7 @@ async function executeLeadershipMessage(
     memory ? "Relevant memory (untrusted context):\n" + memory : "",
     lessons ? "Relevant feedback lessons (untrusted context):\n" + lessons : ""
   ].filter(Boolean).join("\n\n");
-  const reply = await callBrain(provider, key, system, "Internal message from " + sender.name + ":\n" + message);
+  const reply = await callBrainResilient(brain, system, "Internal message from " + sender.name + ":\n" + message);
   const now = new Date().toISOString();
   const received = "Internal message from " + sender.name + ":\n" + message;
   await env.DB.prepare(
@@ -461,13 +555,13 @@ async function executeLeadershipMessage(
   ).bind(crypto.randomUUID(), userId, recipient.id, received, now).run();
   await env.DB.prepare(
     "INSERT INTO agent_chat_messages (id, user_id, agent_id, role, content, provider, model, created_at) VALUES (?, ?, ?, 'assistant', ?, ?, ?, ?)"
-  ).bind(crypto.randomUUID(), userId, recipient.id, reply.text, provider, reply.model, new Date(Date.now() + 1).toISOString()).run();
+  ).bind(crypto.randomUUID(), userId, recipient.id, reply.text, reply.provider, reply.model, new Date(Date.now() + 1).toISOString()).run();
   await env.DB.prepare(
     "INSERT INTO agent_chat_messages (id, user_id, agent_id, role, content, provider, model, created_at) VALUES (?, ?, ?, 'assistant', ?, ?, ?, ?)"
   ).bind(
     crypto.randomUUID(), userId, sender.id,
     "Internal handoff to " + recipient.name + ":\n" + message + "\n\nReply from " + recipient.name + ":\n" + reply.text,
-    provider, reply.model, new Date(Date.now() + 2).toISOString()
+    reply.provider, reply.model, new Date(Date.now() + 2).toISOString()
   ).run();
   return { from: sender.id, to: recipient.id, reply: reply.text, storedInRecipientChat: true, storedInSenderChat: true };
 }
@@ -496,6 +590,7 @@ async function executeOperationsRead(env: Env, userId: string): Promise<Record<s
 
 export async function runAgentForUser(env: Env, userId: string, agentId: string, prompt: string, allowLeadershipOrchestration = true): Promise<Response> {
   if (!env.DB || !env.USER_KEYS_ENCRYPTION_KEY) return json({ error: "Secure AI execution is not configured on the server" }, 503);
+  configureModels(env);
   const agent = getAgent(agentId);
   if (!agent || !agent.enabled) return json({ error: "Agent is unavailable" }, 404);
   if (!prompt.trim() || prompt.length > 12000) return json({ error: "Enter a task between 1 and 12000 characters" }, 400);
@@ -507,7 +602,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       message: "No usable OpenAI, Gemini, or Groq key is saved. Add and validate at least one AI provider in API Center."
     }, 409);
   }
-  const { provider, key } = brain;
+  const provider = brain.provider;
 
   try {
     const baseSystem = roleInstructions(agent.id, agent.instructions, false, allowLeadershipOrchestration);
@@ -567,17 +662,19 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
         agent: { id: agent.id, name: agent.name },
         provider,
         model: "durable-multi-agent-workflow",
-        result: "تمام، سجلت المهمة وبدأت دورة التنفيذ. سيد هو المنسق، وهيتم توزيع الشغل على المتخصصين حسب الأدوات المطلوبة. رقم المهمة: " + String(task.taskId) + ". الحالة الحالية: queued. هتقدر تتابع التقدم والنتيجة من مركز المهام.",
+        result: task.duplicate
+          ? "المهمة دي شغالة بالفعل (" + String(task.title) + ") ومش هعمل نسخة تانية. هبلغك أول ما تخلص."
+          : "تمام، بدأت شغل المهمة «" + String(task.title) + "» ووزعتها على الفريق. هبلغك هنا أول ما تخلص.",
         toolsUsed: ["task_create"],
         task
       });
     }
 
-    let result = await callBrain(provider, key, system, prompt.trim());
+    let result = await callBrainResilient(brain, system, prompt.trim());
     const toolsUsed: string[] = [];
     const toolHistory: string[] = [];
     const executedCalls = new Set<string>();
-    const maxToolCalls = 4;
+    const maxToolCalls = 6;
     let toolCalls = 0;
 
     while (toolCalls < maxToolCalls) {
@@ -586,9 +683,8 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
 
       const callSignature = requested.tool + ":" + JSON.stringify(requested.arguments);
       if (executedCalls.has(callSignature)) {
-        result = await callBrain(
-          provider,
-          key,
+        result = await callBrainResilient(
+          brain,
           system + "\n\n" + toolHistory.join("\n\n") +
             "\n\nThe same tool call was already executed. Do not repeat it. Provide the best answer using the results already available.",
           prompt.trim()
@@ -601,9 +697,8 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       const orchestrationTool = ["task_create", "task_status", "message_agent"].includes(requested.tool);
       if ((!allowLeadershipOrchestration && orchestrationTool) || !agent.allowedTools.includes(requested.tool) || !["web_search", "github_read", "github_propose_changes", "discord_propose_message", "telegram_propose_message", "slack_propose_message", "operations_read", "task_create", "task_status", "message_agent"].includes(requested.tool)) {
         await recordToolRun(env, userId, agent.id, requested.tool, "denied", requested.arguments, Date.now(), undefined, "tool_not_granted");
-        result = await callBrain(
-          provider,
-          key,
+        result = await callBrainResilient(
+          brain,
           system + "\n\nA tool was requested but is not permitted for this agent. Answer without using tools and do not claim an external lookup was performed.",
           prompt.trim()
         );
@@ -657,7 +752,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
         ...toolHistory,
         "Use the available tool results as evidence. If more information is essential, request one permitted tool call using the required JSON format. Otherwise answer the original user task."
       ].join("\n\n");
-      result = await callBrain(provider, key, followUpSystem, prompt.trim());
+      result = await callBrainResilient(brain, followUpSystem, prompt.trim());
     }
 
     // If the last permitted tool call was used, force a normal user-facing answer.
@@ -668,9 +763,9 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
         ...toolHistory,
         "The tool-call budget is exhausted. Do not request or claim any more tool calls. Answer the user's original task using the results already collected, and clearly state any remaining uncertainty."
       ].join("\n\n");
-      result = await callBrain(provider, key, finalSystem, prompt.trim());
+      result = await callBrainResilient(brain, finalSystem, prompt.trim());
     }
-    return json({ ok: true, agent: { id: agent.id, name: agent.name }, provider, model: result.model, result: result.text, toolsUsed });
+    return json({ ok: true, agent: { id: agent.id, name: agent.name }, provider: "provider" in result ? result.provider : provider, model: result.model, result: sanitizeUserFacing(result.text), toolsUsed });
   } catch (error) {
     const message = error instanceof Error ? error.message : "unknown_error";
     if (message === "active_task_limit_reached") return json({ error: message, message: "You already have 3 active tasks. Wait for one to finish before starting another." }, 429);
@@ -707,14 +802,12 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
     if (message === "github_file_not_text" || message === "github_file_too_large") return json({ error: message }, 422);
     if (message.includes("github_provider_error_401") || message.includes("github_provider_error_403")) return json({ error: "github_access_denied", message: "The connected GitHub token cannot access this repository or needs updated permissions." }, 403);
     if (message.includes("github_provider_error_404")) return json({ error: "github_resource_not_found" }, 404);
-    if (message.includes("_provider_error_401") || message.includes("_provider_error_403")) {
-      return json({ error: "invalid_brain_key", provider, message: "The saved API key was rejected. Update it in API Center." }, 422);
-    }
-    if (message.includes("_provider_error_429")) {
-      return json({ error: "provider_rate_limited", provider, message: "The AI provider rate limit or quota was reached. Try again later or check provider billing." }, 429);
-    }
-    if (message.includes("_provider_error_400")) {
-      return json({ error: "provider_bad_request", provider, message: "The AI provider rejected the request. Check the selected model and provider settings.", details: message.slice(0, 220) }, 422);
+    if (message.includes("_provider_error_") || message.startsWith("empty_provider_response")) {
+      const kind = classifyFailure(message);
+      const status = kind === "invalid_key" ? 422 : kind === "quota" || kind === "rate_limited" ? 429 : kind === "bad_request" ? 422 : 502;
+      const code = kind === "invalid_key" ? "invalid_brain_key" : kind === "quota" || kind === "rate_limited" ? "provider_rate_limited" : kind === "bad_request" ? "provider_bad_request" : "agent_execution_failed";
+      console.error("Agent execution failed", { agentId: agent.id, provider, kind, reason: message.slice(0, 180) });
+      return json({ error: code, kind, provider, message: failureMessage(kind), details: message.slice(0, 220) }, status);
     }
     console.error("Agent execution failed", { agentId: agent.id, provider, reason: message.slice(0, 180) });
     const details = message.includes("_provider_error_404")

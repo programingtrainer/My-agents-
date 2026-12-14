@@ -18,7 +18,8 @@ MY AGENTS lets a user ("the Boss") delegate work to a team of 70 specialised AI 
 - **Multi-provider routing** across OpenAI, Google Gemini and Groq using each user's own, encrypted keys.
 - **Approval-first actions**: GitHub writes, Telegram, Discord and Slack actions require explicit user approval.
 - **Durable task execution** with Cloudflare Workflows, retries, recovery policy and scheduled monitoring.
-- **Agent memory and learning**, scoped per user, with ranking of relevant memories and lessons.
+- **Agent memory and continuous learning**: scoped memories, user-rated lessons, and automatic self-reflection after every task so agents improve over time.
+- **Expert playbooks**: shared operating principles (understand, plan, use tools, verify) plus a specialised playbook per agent group and for the two leaders.
 - **Group chat** between agents and operations reports.
 - **Account portal** (email/password and Google sign-in) served directly by the Worker.
 
@@ -42,7 +43,7 @@ MY AGENTS lets a user ("the Boss") delegate work to a team of 70 specialised AI 
 
 | Path | Purpose |
 | --- | --- |
-| `android/` | Native Android app (Kotlin, Jetpack Compose, Android Keystore session storage) |
+| `android/` | Native Android app (Kotlin, Jetpack Compose, Arabic/English with RTL, Android Keystore session storage) |
 | `backend/src/auth/` | Email/password, Google OAuth and Boss passcode flows |
 | `backend/src/agents/` | Agent registry, planner, runner, workflow, memory, learning, groups, operations |
 | `backend/src/providers/` | Provider router, per-user keys, validation, safe fetch |
@@ -89,6 +90,7 @@ npx wrangler d1 migrations apply my-agents-db --local
 | `GOOGLE_CLIENT_SECRET` | secret | Google OAuth client secret |
 | `GOOGLE_REDIRECT_URI` | var | Exact callback URL, `https://<worker-host>/v1/auth/google/callback` |
 | `APP_ENV` | var | `production` or `preview` |
+| `OPENAI_MODEL`, `GEMINI_MODEL`, `GROQ_MODEL` | var (optional) | Override the default model per provider, e.g. a stronger model for better answers |
 
 Set secrets with `npx wrangler secret put <NAME>`. Never commit real values.
 

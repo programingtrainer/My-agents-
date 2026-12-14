@@ -23,6 +23,9 @@ export interface Env {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   GOOGLE_REDIRECT_URI?: string;
+  OPENAI_MODEL?: string;
+  GEMINI_MODEL?: string;
+  GROQ_MODEL?: string;
   TASK_WORKFLOW?: Workflow<TaskWorkflowParams>;
 }
 
