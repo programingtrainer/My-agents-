@@ -234,6 +234,16 @@ export async function handleAgentTasks(request: Request, env: Env, pathname: str
     return json({ task, progress, steps: stepRows });
   }
 
+  if (pathname === "/v1/tasks" && request.method === "DELETE") {
+    // Clear the finished-task history. Running tasks are never touched; learned lessons are kept.
+    const doneFilter = "task_id IN (SELECT id FROM agent_tasks WHERE user_id = ? AND status IN ('completed','failed'))";
+    const [, , removed] = await env.DB.batch([
+      env.DB.prepare("DELETE FROM agent_task_feedback WHERE user_id = ? AND " + doneFilter).bind(user.id, user.id),
+      env.DB.prepare("DELETE FROM agent_task_steps WHERE user_id = ? AND " + doneFilter).bind(user.id, user.id),
+      env.DB.prepare("DELETE FROM agent_tasks WHERE user_id = ? AND status IN ('completed','failed')").bind(user.id)
+    ]);
+    return json({ ok: true, deleted: removed.meta?.changes ?? 0 });
+  }
   if (pathname === "/v1/tasks" && request.method === "GET") {
     const rows = await env.DB.prepare(
       "SELECT t.id, t.title, t.status, t.retry_of_task_id, t.created_at, t.updated_at, t.recovery_attempt_count, t.recovery_state, t.recovery_last_at, t.recovery_last_error, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id) AS total_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'completed') AS completed_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'running') AS running_steps, (SELECT COUNT(*) FROM agent_task_steps s WHERE s.task_id = t.id AND s.user_id = t.user_id AND s.status = 'failed') AS failed_steps FROM agent_tasks t WHERE t.user_id = ? ORDER BY t.created_at DESC LIMIT 50"
