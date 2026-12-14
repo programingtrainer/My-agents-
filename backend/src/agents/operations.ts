@@ -421,10 +421,19 @@ export async function runScheduledOperations(env: Env, scheduledAt: number, make
 export async function handleAgentOperations(request: Request, env: Env, pathname: string): Promise<Response | null> {
   const downloadLatestPdf = pathname === "/v1/operations/reports/latest.pdf";
   if (pathname !== "/v1/operations/reports" && !downloadLatestPdf) return null;
-  if (request.method !== "GET") return json({ error: "Method not allowed" }, 405);
+  if (request.method !== "GET" && request.method !== "DELETE") return json({ error: "Method not allowed" }, 405);
   if (!env.DB) return json({ error: "Operations storage is not configured" }, 503);
   const user = await requireUser(request, env);
   if (!user) return json({ error: "Authentication required" }, 401);
+
+  if (request.method === "DELETE") {
+    if (downloadLatestPdf) return json({ error: "Method not allowed" }, 405);
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM agent_operations_reports WHERE user_id = ?").bind(user.id),
+      env.DB.prepare("DELETE FROM agent_operations_events WHERE user_id = ?").bind(user.id)
+    ]);
+    return json({ ok: true });
+  }
 
   if (downloadLatestPdf) {
     const latest = await env.DB.prepare(

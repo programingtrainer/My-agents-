@@ -4,7 +4,7 @@ import { AGENTS, getAgent } from "./registry";
 import { decryptProviderKey } from "../security/provider-keys";
 import { retrieveAgentMemory, retrieveAgentLessons } from "./memory";
 import { detectLeadershipRecipient, extractLatestUserRequest, isExplicitExecutionRequest } from "./intent";
-import { sanitizeUserFacing, OPERATING_PRINCIPLES, groupPlaybook, leaderPlaybook, pickModel, type ModelOverrides } from "./intelligence.ts";
+import { sanitizeUserFacing, stripLongCode, OPERATING_PRINCIPLES, groupPlaybook, leaderPlaybook, pickModel, type ModelOverrides } from "./intelligence.ts";
 import { createDiscordApproval, createGitHubApproval, createSlackApproval, createTelegramApproval } from "../github/approvals";
 
 type Brain = "openai" | "gemini" | "groq";
@@ -705,6 +705,9 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
     const maxToolCalls = (agent.id === "chief_sayed" || agent.id === "secretary_sarah") ? 8 : 6;
     let toolCalls = 0;
 
+    const isLeader = agent.id === "chief_sayed" || agent.id === "secretary_sarah";
+    let nudged = false;
+    for (;;) {
     while (toolCalls < maxToolCalls) {
       const requested = parseToolCall(result.text);
       if (!requested) break;
@@ -786,6 +789,24 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       result = await callBrainResilient(brain, followUpSystem, prompt.trim());
     }
 
+    // Guard: a leader must never end a message with a promise ("I will prepare...") or claim an
+    // action (pull request, upload) that no tool actually performed. Make it act or correct itself once.
+    if (isLeader && !nudged && !parseToolCall(result.text)) {
+      const promises = /(هجهز|هنفذ|هبعت|هرفع|هعمل|هبدأ|هنزل|هفتح|ثواني و|لحظة و|I'll |I will |let me |working on it)/i.test(result.text);
+      const claimsPr = /(pull request|بول ريكويست|\bPR\b|تم رفع|رفعت|بعتّ الطلب|بعت الطلب)/i.test(result.text) && !toolsUsed.includes("github_propose_changes");
+      if (promises || claimsPr) {
+        nudged = true;
+        result = await callBrainResilient(brain, [
+          system, ...toolHistory,
+          "Your previous draft " + (claimsPr ? "claimed an upload/pull request that no tool performed" : "promised to do something later instead of doing it") + ".",
+          "Do the work NOW in this reply: if a tool is needed (github_propose_changes, ask_specialist, ...) output ONLY the tool-call JSON. If you truly cannot, say plainly and briefly why and what you need from the user. Never end with a promise, and never claim an action that a tool result does not confirm."
+        ].join("\n\n"), prompt.trim());
+        continue;
+      }
+    }
+    break;
+    }
+
     // If the last permitted tool call was used, force a normal user-facing answer.
     // This prevents returning a raw tool-call JSON object as the final response.
     if (toolCalls >= maxToolCalls && parseToolCall(result.text)) {
@@ -796,7 +817,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       ].join("\n\n");
       result = await callBrainResilient(brain, finalSystem, prompt.trim());
     }
-    return json({ ok: true, agent: { id: agent.id, name: agent.name }, provider: "provider" in result ? result.provider : provider, model: result.model, result: sanitizeUserFacing(result.text), toolsUsed });
+    return json({ ok: true, agent: { id: agent.id, name: agent.name }, provider: "provider" in result ? result.provider : provider, model: result.model, result: (agent.id === "chief_sayed" || agent.id === "secretary_sarah") ? stripLongCode(sanitizeUserFacing(result.text), /(كود|الكود|code|اعرض|show me|سورس|source)/i.test(extractLatestUserRequest(prompt))) : sanitizeUserFacing(result.text), toolsUsed });
   } catch (error) {
     const message = error instanceof Error ? error.message : "unknown_error";
     if (message === "active_task_limit_reached") return json({ error: message, message: "You already have 3 active tasks. Wait for one to finish before starting another." }, 429);

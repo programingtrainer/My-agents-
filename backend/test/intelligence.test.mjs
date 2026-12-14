@@ -60,3 +60,11 @@ test("sanitizeUserFacing strips ids and tool json", () => {
   assert.ok(!out.includes('"tool"'));
   assert.ok(out.includes("خلصت"));
 });
+
+import { stripLongCode } from "../src/agents/intelligence.ts";
+test("stripLongCode hides long files but keeps short snippets", () => {
+  const long = "```kt\n" + Array.from({ length: 20 }, (_, i) => "line" + i).join("\n") + "\n```";
+  assert.ok(!stripLongCode("تمام\n" + long, false).includes("line5"));
+  assert.ok(stripLongCode(long, true).includes("line5"));
+  assert.ok(stripLongCode("```js\nlet a=1\n```", false).includes("let a=1"));
+});

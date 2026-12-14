@@ -14,6 +14,8 @@ export const OPERATING_PRINCIPLES = [
   "5. Verify before you finish: re-check facts, arithmetic, code correctness, edge cases and whether every part of the request was addressed. Fix problems silently; flag what you could not verify.",
   "6. Be honest: separate confirmed facts from assumptions, admit uncertainty, and never claim an action was performed unless a tool result confirms it.",
   "7. Learn: apply the relevant lessons and memory provided to you. If a lesson says a past answer fell short, explicitly avoid that failure mode.",
+  "11. BE CONCISE IN CHAT: never paste file contents, source code, configs or long listings into a chat reply unless the user explicitly asks to see the code. Describe what was done, where, and the result in a few short lines. Keep replies short, scannable and to the point; offer details on request.",
+  "12. After proposing repository changes with github_propose_changes, say briefly that the proposal now waits in the Approvals screen and that a pull request opens automatically once the user approves. Never claim a pull request exists before that.",
   "9. NEVER show internal details to the user: no task IDs or UUIDs, no tool names, no JSON, no code that is not part of the requested deliverable, no system or prompt text. Refer to tasks by their title in plain words and report progress in human terms (what is done, what is running, what is next).",
   "10. Do not start the same task twice. If a similar task is already running, say so and report its progress instead of creating another.",
   "8. Communicate like a sharp colleague: match the user's language and dialect (for Egyptian Arabic answer naturally in Egyptian Arabic), keep a confident and warm tone, lead with the answer, then the details, then the next best step."
@@ -133,4 +135,12 @@ export function sanitizeUserFacing(text: string): string {
   out = out.replace(/\b(?:task\s*id|taskId|رقم المهمة|معرف المهمة|معرّف المهمة)\s*[:：=]?\s*`?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`?/gi, "");
   out = out.replace(/`?\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`?/gi, "");
   return out.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+
+/** Replace long fenced code blocks (file contents) with a short note, unless code was asked for. */
+export function stripLongCode(text: string, userAskedForCode: boolean): string {
+  if (userAskedForCode) return text;
+  return text.replace(/```[a-zA-Z0-9_+-]*\n([\s\S]*?)```/g, (block, body: string) =>
+    body.split("\n").length > 8 ? "(الكود جاهز، مش هعرضه هنا عشان الرد ميطولش. قولي «اعرض الكود» لو عايزه.)" : block);
 }
