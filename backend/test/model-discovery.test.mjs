@@ -22,7 +22,8 @@ test("gemini keeps only generateContent models and strips prefix", () => {
     { name: "models/gemini-2.5-pro", supportedGenerationMethods: ["generateContent"] }
   ] });
   assert.deepEqual(ids, ["gemini-2.5-flash", "gemini-2.5-pro"]);
-  assert.equal(rankModels("gemini", ids)[0], "gemini-2.5-flash");
+  assert.deepEqual(rankModels("gemini", ids).slice(0, 2), ["gemini-2.5-pro", "gemini-2.5-flash"]);
+  assert.equal(rankModels("gemini", ["gemini-2.5-flash", "gemini-3-pro-preview", "gemini-2.5-pro", "gemini-3-pro-preview-customtools"])[0], "gemini-3-pro-preview");
 });
 
 test("openai-style extraction ignores malformed payloads", () => {

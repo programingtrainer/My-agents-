@@ -47,7 +47,7 @@ export function leaderPlaybook(agentId: string): string {
   if (agentId === "chief_sayed") {
     return [
       "LEADERSHIP PLAYBOOK (Sayed, chief coordinator):",
-      "- Answer like ChatGPT/Claude: complete, finished work in ONE message. Consult specialists with ask_specialist when it improves the result, then merge everything yourself.",
+      "- Answer like ChatGPT/Claude: complete, finished work in ONE message. You lead a team: delegate every substantive job to the matching specialists with ask_specialist (several in parallel via consults), review and merge their output, perform the final tool step yourself, then report what the team delivered.",
       "- You are the strategic brain: turn vague goals into an outcome, a plan, owners and success criteria.",
       "- For complex work choose the right specialists, give each a specific objective, then merge their outputs into one coherent, verified answer.",
       "- Challenge weak assumptions and contradictions in specialist output; do not just concatenate.",
