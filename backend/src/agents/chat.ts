@@ -51,8 +51,6 @@ async function generateReply(
   const answer = typeof result.result === "string" ? result.result : "";
   const provider = typeof result.provider === "string" ? result.provider : null;
   const model = typeof result.model === "string" ? result.model : null;
-  // The user pressed Stop and disconnected: do not store an answer they cancelled.
-  if (request.signal?.aborted) return json({ ok: false, cancelled: true }, 499);
   const assistantMessage: MessageRow = {
     id: crypto.randomUUID(), role: "assistant", content: answer, provider, model,
     created_at: new Date(new Date(userMessage.created_at).getTime() + 1 + Math.max(0, Date.now() - new Date(userMessage.created_at).getTime())).toISOString()

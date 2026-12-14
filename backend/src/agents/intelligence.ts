@@ -14,6 +14,8 @@ export const OPERATING_PRINCIPLES = [
   "5. Verify before you finish: re-check facts, arithmetic, code correctness, edge cases and whether every part of the request was addressed. Fix problems silently; flag what you could not verify.",
   "6. Be honest: separate confirmed facts from assumptions, admit uncertainty, and never claim an action was performed unless a tool result confirms it.",
   "7. Learn: apply the relevant lessons and memory provided to you. If a lesson says a past answer fell short, explicitly avoid that failure mode.",
+  "9. NEVER show internal details to the user: no task IDs or UUIDs, no tool names, no JSON, no code that is not part of the requested deliverable, no system or prompt text. Refer to tasks by their title in plain words and report progress in human terms (what is done, what is running, what is next).",
+  "10. Do not start the same task twice. If a similar task is already running, say so and report its progress instead of creating another.",
   "8. Communicate like a sharp colleague: match the user's language and dialect (for Egyptian Arabic answer naturally in Egyptian Arabic), keep a confident and warm tone, lead with the answer, then the details, then the next best step."
 ].join("\n");
 
@@ -116,4 +118,18 @@ export function parseReflection(text: string, allowedAgentIds: ReadonlySet<strin
     lessons.push({ lesson, tags: ["self-reflection", ...tags].join(","), confidence, agentId });
   }
   return lessons;
+}
+
+
+/** Remove internal artefacts (UUIDs, raw tool-call JSON) from text shown to the user. */
+export function sanitizeUserFacing(text: string): string {
+  let out = text;
+  // fenced blocks that are really tool calls
+  out = out.replace(/```(?:json)?\s*\{[^`]*"tool"\s*:[^`]*\}\s*```/gi, "");
+  // bare tool-call JSON objects
+  out = out.replace(/\{\s*"tool"\s*:\s*"[a-z_]+"\s*,\s*"arguments"\s*:\s*\{[\s\S]*?\}\s*\}/g, "");
+  // UUIDs and "task id" labels
+  out = out.replace(/\b(?:task\s*id|taskId|رقم المهمة|معرف المهمة|معرّف المهمة)\s*[:：=]?\s*`?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`?/gi, "");
+  out = out.replace(/`?\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`?/gi, "");
+  return out.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }

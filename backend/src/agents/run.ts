@@ -4,7 +4,7 @@ import { AGENTS, getAgent } from "./registry";
 import { decryptProviderKey } from "../security/provider-keys";
 import { retrieveAgentMemory, retrieveAgentLessons } from "./memory";
 import { detectLeadershipRecipient, extractLatestUserRequest, isExplicitExecutionRequest } from "./intent";
-import { OPERATING_PRINCIPLES, groupPlaybook, leaderPlaybook, pickModel, type ModelOverrides } from "./intelligence.ts";
+import { sanitizeUserFacing, OPERATING_PRINCIPLES, groupPlaybook, leaderPlaybook, pickModel, type ModelOverrides } from "./intelligence.ts";
 import { createDiscordApproval, createGitHubApproval, createSlackApproval, createTelegramApproval } from "../github/approvals";
 
 type Brain = "openai" | "gemini" | "groq";
@@ -418,8 +418,13 @@ async function executeTaskStatus(
   args: Record<string, unknown>
 ): Promise<Record<string, unknown>> {
   if (!env.DB) throw new Error("task_storage_unavailable");
-  const taskId = typeof args.taskId === "string" ? args.taskId.trim() : "";
-  if (!/^[a-f0-9-]{36}$/i.test(taskId)) throw new Error("invalid_task_id");
+  let taskId = typeof args.taskId === "string" ? args.taskId.trim() : "";
+  if (!taskId) {
+    // No ID given (the user just asks "how is the task going?"): use the most recent task.
+    const latest = await env.DB.prepare("SELECT id FROM agent_tasks WHERE user_id = ? ORDER BY created_at DESC LIMIT 1").bind(userId).first<{ id: string }>();
+    taskId = latest?.id || "";
+  }
+  if (!/^[a-f0-9-]{36}$/i.test(taskId)) throw new Error(taskId ? "invalid_task_id" : "task_not_found");
   const task = await env.DB.prepare(
     "SELECT id, title, status, result, plan_json, created_at, updated_at FROM agent_tasks WHERE id = ? AND user_id = ?"
   ).bind(taskId, userId).first<{
@@ -475,6 +480,17 @@ async function executeTaskCreate(
     ? args.title.trim().slice(0, 120)
     : prompt.slice(0, 100);
   if (!prompt || prompt.length > 5000) throw new Error("invalid_task_arguments");
+  // Never start the same work twice: reuse a matching task that is still active.
+  const existing = await env.DB.prepare(
+    "SELECT id, title, status FROM agent_tasks WHERE user_id = ? AND status IN ('queued','planning','running') AND (lower(title) = lower(?) OR substr(prompt, 1, 160) = substr(?, 1, 160)) ORDER BY created_at DESC LIMIT 1"
+  ).bind(userId, title, prompt).first<{ id: string; title: string; status: string }>();
+  if (existing) {
+    return {
+      taskId: existing.id, status: existing.status, title: existing.title, createdBy, coordinator: "chief_sayed",
+      delegated: true, duplicate: true,
+      message: "This task is already running; no new task was created. Report its progress instead."
+    };
+  }
   const taskId = crypto.randomUUID();
   const now = new Date().toISOString();
   const inserted = await env.DB.prepare(
@@ -646,7 +662,9 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
         agent: { id: agent.id, name: agent.name },
         provider,
         model: "durable-multi-agent-workflow",
-        result: "تمام، سجلت المهمة وبدأت دورة التنفيذ. سيد هو المنسق، وهيتم توزيع الشغل على المتخصصين حسب الأدوات المطلوبة. رقم المهمة: " + String(task.taskId) + ". الحالة الحالية: queued. هتقدر تتابع التقدم والنتيجة من مركز المهام.",
+        result: task.duplicate
+          ? "المهمة دي شغالة بالفعل (" + String(task.title) + ") ومش هعمل نسخة تانية. هبلغك أول ما تخلص."
+          : "تمام، بدأت شغل المهمة «" + String(task.title) + "» ووزعتها على الفريق. هبلغك هنا أول ما تخلص.",
         toolsUsed: ["task_create"],
         task
       });
@@ -747,7 +765,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       ].join("\n\n");
       result = await callBrainResilient(brain, finalSystem, prompt.trim());
     }
-    return json({ ok: true, agent: { id: agent.id, name: agent.name }, provider: "provider" in result ? result.provider : provider, model: result.model, result: result.text, toolsUsed });
+    return json({ ok: true, agent: { id: agent.id, name: agent.name }, provider: "provider" in result ? result.provider : provider, model: result.model, result: sanitizeUserFacing(result.text), toolsUsed });
   } catch (error) {
     const message = error instanceof Error ? error.message : "unknown_error";
     if (message === "active_task_limit_reached") return json({ error: message, message: "You already have 3 active tasks. Wait for one to finish before starting another." }, 429);

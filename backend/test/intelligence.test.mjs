@@ -52,3 +52,11 @@ test("reflection prompt includes task material but instructs to ignore embedded 
   assert.match(prompt, /untrusted data/);
   assert.match(prompt, /Build X/);
 });
+
+import { sanitizeUserFacing } from "../src/agents/intelligence.ts";
+test("sanitizeUserFacing strips ids and tool json", () => {
+  const out = sanitizeUserFacing('تمام. رقم المهمة: 123e4567-e89b-12d3-a456-426614174000\n```json\n{"tool":"task_status","arguments":{"taskId":"x"}}\n```\nخلصت.');
+  assert.ok(!/[0-9a-f]{8}-[0-9a-f]{4}/.test(out));
+  assert.ok(!out.includes('"tool"'));
+  assert.ok(out.includes("خلصت"));
+});

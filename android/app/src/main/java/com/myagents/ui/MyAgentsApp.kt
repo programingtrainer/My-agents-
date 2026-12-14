@@ -58,6 +58,8 @@ import com.myagents.data.ApiClient
 import com.myagents.data.ApiException
 import com.myagents.data.SessionStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -65,6 +67,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 import org.json.JSONArray
+
+// Survives leaving a chat screen: a message sent and then "closed" still gets its reply.
+private val chatScope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
 
 private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, SAYED, SARAH, INTEGRATIONS, ROUTER, GITHUB_REPO, APPROVALS, TASKS, OPERATIONS, GROUPS, GROUP_CHAT, MEMORY, AGENTS, CHAT, MORE }
 private data class Agent(val id:String,val name:String,val group:String,val center:String,val approval:Boolean)
@@ -234,8 +239,12 @@ fun MyAgentsApp(){
     }
     Spacer(Modifier.height(8.dp))
     AnimatedContent(targetState=screen,modifier=Modifier.weight(1f).fillMaxWidth().padding(horizontal=18.dp),transitionSpec={
-     (fadeIn(tween(260))+slideInHorizontally(tween(260)){it/14}) togetherWith
-      (fadeOut(tween(180))+slideOutHorizontally(tween(180)){-it/14})
+     fun depth(x:AppScreen)=if(x in hubScreens||x==AppScreen.LOGIN||x==AppScreen.PASSCODE) 0 else 1
+     val forward=depth(targetState)>depth(initialState)||(depth(targetState)==depth(initialState)&&targetState.ordinal>=initialState.ordinal)
+     val dir=if(forward)1 else -1
+     val ease=androidx.compose.animation.core.FastOutSlowInEasing
+     (fadeIn(tween(300,easing=ease))+slideInHorizontally(tween(320,easing=ease)){dir*(it/5)}+scaleIn(tween(320,easing=ease),initialScale=0.96f)) togetherWith
+      (fadeOut(tween(170,easing=ease))+slideOutHorizontally(tween(260,easing=ease)){-dir*(it/8)}+scaleOut(tween(260,easing=ease),targetScale=0.97f))
     },label="main-navigation"){current->
      when(current){
       AppScreen.LOGIN -> AuthPanel(busy,message,{e,p->authenticate("/v1/auth/login",JSONObject().put("email",e).put("password",p))},{
@@ -1036,8 +1045,10 @@ private fun taskStatusColor(status:String):Color=when(status){
  var loading by remember{mutableStateOf(true)}
  var sending by remember{mutableStateOf(false)}
  var error by remember{mutableStateOf<String?>(null)}
+ var job by remember{mutableStateOf<Job?>(null)}
+ var confirmClear by remember{mutableStateOf(false)}
  val listState=rememberLazyListState()
- suspend fun load(){
+ suspend fun load(quiet:Boolean=false){
   try{
    val response=ApiClient.request("GET","/v1/groups/"+group.id+"/chat",token=token)
    val array=response.optJSONArray("messages")
@@ -1045,30 +1056,50 @@ private fun taskStatusColor(status:String):Color=when(status){
     val item=array?.optJSONObject(index)?:return@mapNotNull null
     GroupMessage(item.optString("id"),item.optString("role"),item.optString("agentId").takeIf{it.isNotBlank()&&it!="null"},item.optString("content"))
    }
-   error=null
-  }catch(e:Exception){error=e.message?:s("تعذر تحميل المحادثة","Could not load conversation")}
+   if(!quiet)error=null
+  }catch(e:Exception){if(!quiet)error=e.message?:s("تعذر تحميل المحادثة","Could not load conversation")}
   finally{loading=false}
  }
  LaunchedEffect(group.id,token){load()}
+ // The team answers step by step on the server; show each reply as it lands.
+ LaunchedEffect(group.id,token){
+  while(true){ delay(if(sending) 3000L else 10000L); load(quiet=true) }
+ }
  LaunchedEffect(messages.size,sending){if(messages.isNotEmpty())listState.animateScrollToItem(messages.lastIndex)}
  fun send(){
   val typedText=draft.trim()
   val selectedAttachments=attachments
   if((typedText.isBlank()&&selectedAttachments.isEmpty())||sending)return
   val displayText=typedText.ifBlank{s("حلل محتوى الملفات النصية المرفقة.","Analyze the attached text files.")}
-  scope.launch{
+  draft="";attachments=emptyList();attachmentNotice=null
+  messages=messages+GroupMessage("local-"+java.util.UUID.randomUUID(),"user",null,displayText)
+  job=chatScope.launch{
    sending=true;error=null
    try{
     val (prompt,displayPrompt)=buildInlineAttachmentPrompt(context,displayText,selectedAttachments)
     ApiClient.request("POST","/v1/groups/"+group.id+"/chat",JSONObject().put("prompt",prompt).put("displayPrompt",displayPrompt),token)
-    draft="";attachments=emptyList();attachmentNotice=null
     load()
-   }catch(e:Exception){error=e.message?:s("تعذر إرسال الرسالة","Could not send message")}
+   }catch(e:CancellationException){throw e
+   }catch(e:Exception){error=e.message?:s("تعذر إرسال الرسالة","Could not send message");load(quiet=true)}
    finally{sending=false}
   }
  }
+ if(confirmClear)AlertDialog(
+  onDismissRequest={confirmClear=false},
+  title={Text(s("مسح محادثة المجموعة؟","Clear this group chat?"))},
+  text={Text(s("كل الرسائل هتتمسح نهائيًا.","All messages will be permanently removed."))},
+  confirmButton={TextButton({
+   confirmClear=false
+   messages=emptyList()
+   scope.launch{ try{ ApiClient.request("DELETE","/v1/groups/"+group.id+"/chat",null,token) }catch(e:Exception){ error=e.message; load() } }
+  }){Text(s("مسح","CLEAR"),color=Color(0xFFFF8A80))}},
+  dismissButton={TextButton({confirmClear=false}){Text(s("إلغاء","CANCEL"))}}
+ )
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(9.dp)){
-  PageHeader(groupName(group.id),back)
+  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+   Box(Modifier.weight(1f)){PageHeader(groupName(group.id),back)}
+   TextButton({confirmClear=true},enabled=messages.isNotEmpty()&&!sending){Text(s("مسح الشات","Clear"),color=Color(0xFFFF8A80),fontWeight=FontWeight.Bold)}
+  }
   Text(s("الفريق ينسق الرد بين أعضائه. للتوجيه المباشر استخدم: /اسم الوكيل المهمة","The team coordinates replies. Direct command: /Agent Name task"),color=muted,style=MaterialTheme.typography.labelSmall)
   if(error!=null)Text(error!!,color=Color(0xFFFFB7B0),style=MaterialTheme.typography.bodySmall)
   Box(Modifier.weight(1f).fillMaxWidth()){
@@ -1083,6 +1114,10 @@ private fun taskStatusColor(status:String):Color=when(status){
        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
         Text(speaker,color=if(user)Color(0xFF8DE0FF) else cyan,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelSmall)
         Text(message.content,color=Color.White,style=MaterialTheme.typography.bodySmall)
+        if(!message.id.startsWith("local-"))TextButton({
+         messages=messages.filterNot{it.id==message.id}
+         scope.launch{ try{ ApiClient.request("DELETE","/v1/groups/"+group.id+"/chat/messages/"+message.id,null,token) }catch(e:Exception){ error=e.message; load() } }
+        },contentPadding=PaddingValues(horizontal=6.dp,vertical=0.dp)){Text(s("حذف","Delete"),color=Color(0xFFFF8A80),style=MaterialTheme.typography.labelSmall)}
        }
       }
      }
@@ -1099,8 +1134,14 @@ private fun taskStatusColor(status:String):Color=when(status){
     OutlinedTextField(draft,{draft=it},Modifier.fillMaxWidth(),placeholder={Text(s("اكتب رسالة للفريق...","Message the team..."))},minLines=2,maxLines=5,shape=RoundedCornerShape(12.dp))
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
      TextButton({attachmentPicker.launch(arrayOf("*/*"))},enabled=!sending){Text("+ "+s("إضافة ملف","ADD FILE"),color=cyan)}
-     Button({send()},enabled=!sending&&(draft.isNotBlank()||attachments.isNotEmpty()),shape=RoundedCornerShape(12.dp)){
-     if(sending)CircularProgressIndicator(Modifier.size(17.dp),strokeWidth=2.dp,color=Color.White) else Text(s("إرسال للفريق","SEND TO TEAM"))
+     if(sending){
+      Button({job?.cancel();job=null;sending=false;scope.launch{load(quiet=true)}},colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFB3261E)),shape=RoundedCornerShape(12.dp)){
+       Box(Modifier.size(11.dp).background(Color.White,RoundedCornerShape(2.dp)))
+       Spacer(Modifier.width(8.dp))
+       Text(s("إيقاف","STOP"),fontWeight=FontWeight.Bold)
+      }
+     }else{
+      Button({send()},enabled=draft.isNotBlank()||attachments.isNotEmpty(),shape=RoundedCornerShape(12.dp)){Text(s("إرسال للفريق","SEND TO TEAM"))}
      }
     }
    }
@@ -1614,24 +1655,33 @@ private fun taskStatusColor(status:String):Color=when(status){
  var job by remember{mutableStateOf<Job?>(null)}
  var editingId by remember{mutableStateOf<String?>(null)}
  var deleteTarget by remember{mutableStateOf<ChatMessage?>(null)}
+ var confirmClear by remember{mutableStateOf(false)}
  val chatPath="/v1/agents/"+agent.id+"/chat"
 
- suspend fun load(){
-  loading=true
+ suspend fun load(quiet:Boolean=false){
+  if(messages.isEmpty())loading=true
   try{
    val r=ApiClient.request("GET","/v1/agents/"+agent.id+"/chat",token=token)
    val a=r.optJSONArray("messages")
+   val keepFailed=messages.filter{it.failed}
    messages=(0 until (a?.length()?:0)).mapNotNull{i->
     val x=a?.optJSONObject(i)?:return@mapNotNull null
     ChatMessage(x.optString("id"),x.optString("role"),x.optString("content"),
      x.optString("provider").takeIf{it.isNotBlank()&&it!="null"},
      x.optString("model").takeIf{it.isNotBlank()&&it!="null"})
-   }
-   error=null
-  }catch(e:Exception){error=e.message?:s("تعذر تحميل المحادثة","Could not load chat")}
+   }+keepFailed
+   if(!quiet)error=null
+  }catch(e:Exception){if(!quiet)error=e.message?:s("تعذر تحميل المحادثة","Could not load chat")}
   finally{loading=false}
  }
  LaunchedEffect(agent.id,token){load()}
+ // Pick up replies and task-completion notices that arrive while the screen is open (or after reopening).
+ LaunchedEffect(agent.id,token){
+  while(true){
+   delay(if(messages.lastOrNull()?.role=="user") 3000L else 9000L)
+   if(!sending) load(quiet=true)
+  }
+ }
  LaunchedEffect(messages.size,sending){
   if(messages.isNotEmpty()) listState.animateScrollToItem(if(sending) messages.size else messages.lastIndex)
  }
@@ -1645,7 +1695,7 @@ private fun taskStatusColor(status:String):Color=when(status){
  }
  // Runs one server operation as a cancellable job so the Stop button can abort it.
  fun launchOp(block:suspend()->Unit){
-  job=scope.launch{
+  job=chatScope.launch{
    sending=true
    try{ block() }
    catch(e:CancellationException){ throw e }
@@ -1703,7 +1753,7 @@ private fun taskStatusColor(status:String):Color=when(status){
   draft=""
   error=null
   messages=messages.filterNot{it.failed&&it.content==displayText}+ChatMessage(tempId,"user",displayText,pending=true)
-  job=scope.launch{
+  job=chatScope.launch{
    sending=true
    try{
     val text=if(selectedAttachments.isEmpty())displayText else withContext(Dispatchers.IO){
@@ -1744,6 +1794,17 @@ private fun taskStatusColor(status:String):Color=when(status){
    }finally{sending=false}
   }
  }
+ if(confirmClear)AlertDialog(
+  onDismissRequest={confirmClear=false},
+  title={Text(s("مسح المحادثة كلها؟","Clear the whole chat?"))},
+  text={Text(s("كل الرسائل هتتمسح نهائيًا.","All messages will be permanently removed."))},
+  confirmButton={TextButton({
+   confirmClear=false
+   messages=emptyList()
+   scope.launch{ try{ ApiClient.request("DELETE",chatPath,null,token) }catch(e:Exception){ error=e.message; load() } }
+  }){Text(s("مسح","CLEAR"),color=Color(0xFFFF8A80))}},
+  dismissButton={TextButton({confirmClear=false}){Text(s("إلغاء","CANCEL"))}}
+ )
  deleteTarget?.let{target->
   AlertDialog(
    onDismissRequest={deleteTarget=null},
@@ -1765,8 +1826,8 @@ private fun taskStatusColor(status:String):Color=when(status){
      Text(displayAgentName(agent.name),color=Color.White,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleMedium)
      Text(groupName(agent.group),color=muted,style=MaterialTheme.typography.labelSmall)
     }
-    Surface(color=Color(0xFF12352F),shape=RoundedCornerShape(50.dp)){
-     Text(s("وحدة محادثة","CHAT CONSOLE"),Modifier.padding(horizontal=9.dp,vertical=6.dp),color=green,fontSize=9.sp,fontWeight=FontWeight.Bold)
+    TextButton({confirmClear=true},enabled=messages.isNotEmpty()&&!sending,contentPadding=PaddingValues(horizontal=10.dp,vertical=6.dp)){
+     Text(s("مسح الشات","Clear"),color=Color(0xFFFF8A80),fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelMedium)
     }
    }
   }

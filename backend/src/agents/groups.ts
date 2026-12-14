@@ -1,4 +1,5 @@
 import type { Env } from "../index";
+import { sanitizeUserFacing } from "./intelligence.ts";
 import { requireUser } from "../auth/routes";
 import { AGENTS, getAgent } from "./registry";
 import { handleAgentRun } from "./run";
@@ -116,7 +117,7 @@ async function invoke(request: Request, env: Env, agentId: string, prompt: strin
   if (!response?.ok || typeof data?.result !== "string") {
     throw new Error(typeof data?.message === "string" ? data.message : "group_agent_failed");
   }
-  return data.result;
+  return sanitizeUserFacing(data.result);
 }
 
 
@@ -136,9 +137,16 @@ export async function handleAgentGroups(request: Request, env: Env, pathname: st
     return json({ groups });
   }
 
-  const match = /^\/v1\/groups\/([a-z0-9_-]+)\/chat$/.exec(pathname);
+  const match = /^\/v1\/groups\/([a-z0-9_-]+)\/chat(?:\/messages\/([A-Za-z0-9-]{8,64}))?$/.exec(pathname);
   if (!match) return json({ error: "Not found" }, 404);
   const groupId = match[1];
+  if (request.method === "DELETE") {
+    // Delete one message, or clear the whole group conversation.
+    if (match[2]) await env.DB.prepare("DELETE FROM agent_group_messages WHERE id = ? AND user_id = ? AND group_id = ?").bind(match[2], user.id, groupId).run();
+    else await env.DB.prepare("DELETE FROM agent_group_messages WHERE user_id = ? AND group_id = ?").bind(user.id, groupId).run();
+    return json({ ok: true });
+  }
+  if (match[2]) return json({ error: "Method not allowed" }, 405);
   const groupAgents = AGENTS.filter((agent) => agent.enabled && agent.group === groupId && agent.id !== "chief_sayed" && agent.id !== "secretary_sarah");
   if (groupAgents.length === 0) return json({ error: "Unknown or empty agent group" }, 404);
 
@@ -280,8 +288,8 @@ export async function handleAgentGroups(request: Request, env: Env, pathname: st
     ].join("\n\n"));
     await env.DB.prepare(
       "INSERT INTO agent_group_messages (id, user_id, group_id, role, agent_id, content, created_at) VALUES (?, ?, ?, 'assistant', 'chief_sayed', ?, ?)"
-    ).bind(crypto.randomUUID(), user.id, groupId, finalResult, new Date().toISOString()).run();
-    return json({ ok: true, groupId, plan, steps: results, result: finalResult });
+    ).bind(crypto.randomUUID(), user.id, groupId, sanitizeUserFacing(finalResult), new Date().toISOString()).run();
+    return json({ ok: true, groupId, plan, steps: results, result: sanitizeUserFacing(finalResult) });
   } catch (error) {
     const message = error instanceof Error ? error.message : "group_execution_failed";
     console.error("Agent group conversation failed", { groupId, reason: message.split(":")[0].slice(0, 100) });
