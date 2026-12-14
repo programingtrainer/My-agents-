@@ -170,10 +170,36 @@ export async function commitApprovedGitHubFiles(
 
 export async function handleGitHubRepositories(request: Request, env: Env, pathname: string): Promise<Response | null> {
   if (!pathname.startsWith("/v1/github/")) return null;
-  if (pathname !== "/v1/github/repositories" || request.method !== "POST") return json({ error: "Not found" }, 404);
+  if (pathname !== "/v1/github/repositories" || (request.method !== "POST" && request.method !== "GET")) return json({ error: "Not found" }, 404);
   if (!env.DB || !env.USER_KEYS_ENCRYPTION_KEY) return json({ error: "Secure integration storage is not configured" }, 503);
   const user = await requireUser(request, env);
   if (!user) return json({ error: "Authentication required" }, 401);
+
+  if (request.method === "GET") {
+    const saved = await env.DB.prepare(
+      "SELECT encrypted_key, iv FROM user_integrations WHERE user_id = ? AND provider = 'github'"
+    ).bind(user.id).first<{ encrypted_key: string; iv: string }>();
+    if (!saved) return json({ repositories: [], connected: false });
+    try {
+      const token = await decryptProviderKey(saved.encrypted_key, saved.iv, user.id, "github", env.USER_KEYS_ENCRYPTION_KEY);
+      const list = await github(token, "/user/repos?sort=updated&per_page=40&affiliation=owner") as unknown as Array<Record<string, unknown>>;
+      const repositories = (Array.isArray(list) ? list : []).map((repo) => ({
+        name: String(repo.name || ""),
+        fullName: String(repo.full_name || ""),
+        url: String(repo.html_url || ""),
+        private: repo.private === true,
+        description: typeof repo.description === "string" ? repo.description.slice(0, 200) : "",
+        updatedAt: typeof repo.updated_at === "string" ? repo.updated_at : ""
+      }));
+      return json({ repositories, connected: true });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "github_error";
+      if (message.includes("github_401:") || message.includes("github_403:")) {
+        return json({ error: "github_permission_error", message: "GitHub rejected this token. Update it in API Center." }, 422);
+      }
+      return json({ error: "github_list_failed", message: "Could not load repositories from GitHub." }, 502);
+    }
+  }
 
   const contentLength = Number(request.headers.get("content-length") || "0");
   if (contentLength > 600_000) return json({ error: "Request is too large" }, 413);

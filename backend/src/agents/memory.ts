@@ -128,6 +128,27 @@ export async function handleAgentMemory(request: Request, env: Env, pathname: st
     return json({ ok: true, id, scopeType, scopeId, title, content, tags, importance, createdAt: now }, 201);
   }
 
+  if (pathname === "/v1/memory" && request.method === "DELETE") {
+    const result = await env.DB.prepare("DELETE FROM agent_memories WHERE user_id = ?").bind(user.id).run();
+    return json({ ok: true, deleted: result.meta?.changes || 0 });
+  }
+
+  const editMatch = /^\/v1\/memory\/([a-f0-9-]{36})$/.exec(pathname);
+  if (editMatch && request.method === "PUT") {
+    let body: Record<string, unknown>;
+    try { body = await request.json() as Record<string, unknown>; }
+    catch { return json({ error: "Invalid JSON body" }, 400); }
+    const title = typeof body.title === "string" ? body.title.trim().slice(0, 120) : "";
+    const content = typeof body.content === "string" ? body.content.trim() : "";
+    const importance = typeof body.importance === "number" && Number.isInteger(body.importance)
+      ? Math.max(1, Math.min(5, body.importance)) : 3;
+    if (!content || content.length > 2000) return json({ error: "Memory content must be between 1 and 2000 characters" }, 400);
+    const result = await env.DB.prepare(
+      "UPDATE agent_memories SET title = ?, content = ?, importance = ?, updated_at = ? WHERE id = ? AND user_id = ?"
+    ).bind(title, content, importance, new Date().toISOString(), editMatch[1], user.id).run();
+    return json({ ok: true, updated: (result.meta?.changes || 0) > 0 });
+  }
+
   const deleteMatch = /^\/v1\/memory\/([a-f0-9-]{36})$/.exec(pathname);
   if (deleteMatch && request.method === "DELETE") {
     const result = await env.DB.prepare(

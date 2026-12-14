@@ -3,7 +3,7 @@ import { NonRetryableError } from "cloudflare:workflows";
 import type { Env } from "../index";
 import { AGENTS, getAgent } from "./registry";
 import { runAgentForUser } from "./run";
-import { sanitizeUserFacing } from "./intelligence.ts";
+import { sanitizeUserFacing, stripLongCode } from "./intelligence.ts";
 import { reflectOnTask } from "./reflection";
 import { retrieveAgentLessons } from "./memory";
 import { parseAgentPlanText, validateAgentPlan, type AgentPlanStep } from "./planner";
@@ -320,7 +320,7 @@ export class TaskWorkflow extends WorkflowEntrypoint<Env, TaskWorkflowParams> {
       await step.do("notify-completion", async () => {
         try {
           const row = await this.env.DB?.prepare("SELECT title FROM agent_tasks WHERE id = ? AND user_id = ?").bind(taskId, userId).first<{ title: string }>();
-          const summary = sanitizeUserFacing(finalResult).slice(0, 1200);
+          const summary = stripLongCode(sanitizeUserFacing(finalResult), false).slice(0, 900);
           await this.env.DB?.prepare(
             "INSERT INTO agent_chat_messages (id, user_id, agent_id, role, content, provider, model, created_at) VALUES (?, ?, 'chief_sayed', 'assistant', ?, NULL, 'task-notification', ?)"
           ).bind(crypto.randomUUID(), userId, "خلصت المهمة «" + (row?.title || "") + "» ✅\n\n" + summary, new Date().toISOString()).run();

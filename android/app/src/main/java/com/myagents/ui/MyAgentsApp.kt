@@ -433,6 +433,19 @@ fun MyAgentsApp(){
  var repoUrl by remember{mutableStateOf<String?>(null)}
  var projectFiles by remember{mutableStateOf<List<RepoSourceFile>>(emptyList())}
  val context=LocalContext.current
+ var repos by remember{mutableStateOf<List<JSONObject>>(emptyList())}
+ var reposLoading by remember{mutableStateOf(true)}
+ var reposNote by remember{mutableStateOf<String?>(null)}
+ suspend fun loadRepos(){
+  reposLoading=true
+  try{
+   val arr=ApiClient.request("GET","/v1/github/repositories",token=token).optJSONArray("repositories")
+   repos=(0 until (arr?.length()?:0)).mapNotNull{arr?.optJSONObject(it)}
+   reposNote=null
+  }catch(e:Exception){reposNote=e.message}
+  finally{reposLoading=false}
+ }
+ LaunchedEffect(token){loadRepos()}
  val sourcePicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){uris->
   try{
    val accepted=uris.map { uri ->
@@ -473,8 +486,27 @@ fun MyAgentsApp(){
   }
   if(message!=null)Text(message!!,color=if(repoUrl!=null)green else Color(0xFFFFC46B),style=MaterialTheme.typography.bodySmall)
   if(repoUrl!=null)TextButton({try{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(repoUrl)))}catch(_:Exception){}}){Text(s("فتح المستودع على GitHub","OPEN REPOSITORY ON GITHUB"),color=cyan)}
-  Button(onClick={scope.launch{busy=true;message=null;repoUrl=null;try{val files=JSONArray();projectFiles.forEach{files.put(JSONObject().put("path",it.name).put("content",it.content))};val body=JSONObject().put("name",name.trim()).put("description",description.trim()).put("private",privateRepo).put("files",files);val result=ApiClient.request("POST","/v1/github/repositories",body,token);val repository=result.optJSONObject("repository");repoUrl=repository?.optString("url")?.takeIf{it.isNotBlank()};message=s("تم إنشاء المستودع بنجاح. الملفات المضافة: ","Repository created successfully. Files committed: ")+result.optInt("filesCommitted",0)}catch(e:Exception){message=e.message?:s("تعذر إنشاء المستودع","Could not create repository")}finally{busy=false}}},Modifier.fillMaxWidth().height(52.dp),enabled=!busy&&name.matches(Regex("[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?"))&&!name.endsWith(".git",true),shape=RoundedCornerShape(14.dp)){
+  Button(onClick={scope.launch{busy=true;message=null;repoUrl=null;try{val files=JSONArray();projectFiles.forEach{files.put(JSONObject().put("path",it.name).put("content",it.content))};val body=JSONObject().put("name",name.trim()).put("description",description.trim()).put("private",privateRepo).put("files",files);val result=ApiClient.request("POST","/v1/github/repositories",body,token);val repository=result.optJSONObject("repository");repoUrl=repository?.optString("url")?.takeIf{it.isNotBlank()};if(repository!=null){repos=listOf(JSONObject().put("name",repository.optString("name")).put("fullName",repository.optString("fullName")).put("url",repository.optString("url")).put("private",repository.optBoolean("private",true)).put("description",description.trim()))+repos.filterNot{it.optString("name")==repository.optString("name")};launch{runCatching{loadRepos()}}};message=s("تم إنشاء المستودع بنجاح. الملفات المضافة: ","Repository created successfully. Files committed: ")+result.optInt("filesCommitted",0)}catch(e:Exception){message=e.message?:s("تعذر إنشاء المستودع","Could not create repository")}finally{busy=false}}},Modifier.fillMaxWidth().height(52.dp),enabled=!busy&&name.matches(Regex("[A-Za-z0-9](?:[A-Za-z0-9._-]{0,98}[A-Za-z0-9])?"))&&!name.endsWith(".git",true),shape=RoundedCornerShape(14.dp)){
    if(busy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Text(s("إنشاء المستودع","CREATE REPOSITORY"),fontWeight=FontWeight.Bold)
+  }
+  Spacer(Modifier.height(4.dp))
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+   Text(s("مستودعاتك","Your repositories")+if(repos.isNotEmpty())" ("+repos.size+")" else "",color=Ds.text,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+   TextButton({scope.launch{loadRepos()}},enabled=!reposLoading){Text(if(reposLoading)s("تحديث...","Loading...") else s("تحديث","Refresh"),color=Ds.accent)}
+  }
+  if(reposNote!=null)Text(reposNote!!,color=Ds.warn,style=MaterialTheme.typography.bodySmall)
+  else if(!reposLoading&&repos.isEmpty())Text(s("مفيش مستودعات لسه، أو GitHub مش مربوط في مركز الاتصالات.","No repositories yet, or GitHub is not connected in the Connections center."),color=Ds.muted,style=MaterialTheme.typography.bodySmall)
+  repos.forEach{repo->
+   DsCard(Modifier.fillMaxWidth(),onClick={try{context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(repo.optString("url"))))}catch(_:Exception){}}){
+    Row(Modifier.fillMaxWidth().padding(13.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+      Text(repo.optString("name"),color=Ds.text,fontWeight=FontWeight.SemiBold,maxLines=1)
+      val d=repo.optString("description")
+      if(d.isNotBlank()&&d!="null")Text(d,color=Ds.muted,style=MaterialTheme.typography.bodySmall,maxLines=2)
+     }
+     DsPill(if(repo.optBoolean("private",true))s("خاص","Private") else s("عام","Public"),if(repo.optBoolean("private",true))Ds.violet else Ds.ok)
+    }
+   }
   }
   Text(s("احفظ GitHub Personal Access Token في مركز API أولًا، بصلاحية إنشاء المستودعات وكتابة محتوياتها. لا تضع الرمز في المحادثة أو داخل الكود.","Save a GitHub Personal Access Token in API Center first, with repository creation and contents write permissions. Never paste the token into chat or source code."),color=muted,style=MaterialTheme.typography.bodySmall)
  }
@@ -880,6 +912,13 @@ private fun taskStatusColor(status:String):Color=when(status){
  var scopeId by remember{mutableStateOf(groups.firstOrNull().orEmpty())}
  var expanded by remember{mutableStateOf(false)}
  var tab by remember{mutableIntStateOf(0)}
+ var menuFor by remember{mutableStateOf<String?>(null)}
+ var editItem by remember{mutableStateOf<JSONObject?>(null)}
+ var editTitle by remember{mutableStateOf("")}
+ var editContent by remember{mutableStateOf("")}
+ var editImportance by remember{mutableFloatStateOf(3f)}
+ var confirmClearAll by remember{mutableStateOf(false)}
+ val ctx=LocalContext.current
  var showHelp by remember{mutableStateOf(true)}
  suspend fun loadMemories(){
   loading=true
@@ -898,7 +937,43 @@ private fun taskStatusColor(status:String):Color=when(status){
   if(scopeId !in options) scopeId=options.firstOrNull().orEmpty()
  }
 
- Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+ if(confirmClearAll)AlertDialog(
+  onDismissRequest={confirmClearAll=false},
+  title={Text(s("حذف كل الذكريات نهائيًا؟","Delete all memories permanently?"))},
+  text={Text(s("هتتمسح كل الذكريات المحفوظة ومش هتتسترجع. اللي الإيجنتس اتعلّموه من تقييمك مش هيتأثر.","All saved memories will be removed for good. What agents learned from your ratings is kept."))},
+  confirmButton={TextButton({
+   confirmClearAll=false
+   scope.launch{ try{ ApiClient.request("DELETE","/v1/memory",null,token);memories=emptyList() }catch(e:Exception){error=e.message} }
+  }){Text(s("حذف نهائي","DELETE"),color=Ds.danger)}},
+  dismissButton={TextButton({confirmClearAll=false}){Text(s("إلغاء","CANCEL"))}}
+ )
+ editItem?.let{target->
+  AlertDialog(
+   onDismissRequest={editItem=null},
+   title={Text(s("تعديل الذاكرة","Edit memory"))},
+   text={
+    Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+     OutlinedTextField(editTitle,{editTitle=it},Modifier.fillMaxWidth(),label={Text(s("العنوان","Title"))},singleLine=true)
+     OutlinedTextField(editContent,{editContent=it},Modifier.fillMaxWidth(),label={Text(s("المحتوى","Content"))},minLines=3,maxLines=8)
+     Text(s("الأهمية: ","Importance: ")+editImportance.toInt()+" / 5",color=Ds.muted)
+     Slider(value=editImportance,onValueChange={editImportance=it},valueRange=1f..5f,steps=3)
+    }
+   },
+   confirmButton={TextButton({
+    val id=target.optString("id")
+    val newTitle=editTitle.trim();val newContent=editContent.trim();val newImp=editImportance.toInt()
+    editItem=null
+    scope.launch{
+     try{
+      ApiClient.request("PUT","/v1/memory/$id",JSONObject().put("title",newTitle).put("content",newContent).put("importance",newImp),token)
+      loadMemories()
+     }catch(e:Exception){error=e.message}
+    }
+   },enabled=editContent.isNotBlank()){Text(s("حفظ","Save"))}},
+   dismissButton={TextButton({editItem=null}){Text(s("إلغاء","Cancel"))}}
+  )
+ }
+ Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
   PageHeader(s("ذاكرة الوكلاء","Agent memory"),back)
   if(showHelp)DsHero(s("إيه دي؟","WHAT IS THIS?"),s("الإيجنتس بيفتكروا اللي تعلّمهم إياه","Agents remember what you teach them"),
    s("الذاكرة هي معلومات بتحفظها مرة واحدة (اسم مشروعك، أسلوبك، قواعد بتحبها)، والإيجنتس بيستخدموها في كل ردودهم من غير ما تكررها. مثال: «ردودك دايمًا بالعربي المختصر» أو «مشروعي اسمه My Agents». وكمان بيتعلموا لوحدهم من تقييمك للمهام.","Memory is information you save once (your project, your style, rules you like). Agents use it in every reply so you never repeat yourself. They also learn on their own from your task ratings.")){
@@ -915,7 +990,7 @@ private fun taskStatusColor(status:String):Color=when(status){
   }
   if(error!=null)Text(error!!,color=Ds.warn,style=MaterialTheme.typography.bodySmall)
   when(tab){
-   1->Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+   1->Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp)){
     DsCard(Modifier.fillMaxWidth()){
      Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
       Text(s("مين يفتكرها؟","Who remembers it?"),color=Ds.text,fontWeight=FontWeight.Bold)
@@ -954,9 +1029,9 @@ private fun taskStatusColor(status:String):Color=when(status){
      }
     }
    }
-   2->LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
-    if(lessons.isEmpty())item{Text(s("لسه مفيش دروس. لما تقيّم مهمة وتكتب ملاحظاتك، الإيجنتس بيتعلموا منها وتظهر هنا.","No lessons yet. Rate a task and write feedback; agents learn from it and it shows up here."),color=Ds.muted,style=MaterialTheme.typography.bodySmall)}
-    items(lessons){lesson->
+   2->Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    if(lessons.isEmpty()){Text(s("لسه مفيش دروس. لما تقيّم مهمة وتكتب ملاحظاتك، الإيجنتس بيتعلموا منها وتظهر هنا.","No lessons yet. Rate a task and write feedback; agents learn from it and it shows up here."),color=Ds.muted,style=MaterialTheme.typography.bodySmall)}
+    lessons.forEach{lesson->
      DsCard(Modifier.fillMaxWidth()){
       Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
        val kind=lesson.optString("scopeType")
@@ -971,32 +1046,51 @@ private fun taskStatusColor(status:String):Color=when(status){
     }
    }
    else->{
-    if(loading)Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){CircularProgressIndicator(color=Ds.accent)}
-    else if(memories.isEmpty())Column(Modifier.fillMaxWidth().weight(1f),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
+    if(loading)Box(Modifier.fillMaxWidth().padding(vertical=30.dp),contentAlignment=Alignment.Center){CircularProgressIndicator(color=Ds.accent)}
+    else if(memories.isEmpty())Column(Modifier.fillMaxWidth().padding(vertical=24.dp),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
      Text(s("مفيش ذكريات لسه","Nothing saved yet"),color=Ds.text,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleMedium)
      Text(s("دوس «إضافة ذاكرة» واكتب أول معلومة عايزهم يفتكروها.","Tap “Add” and write the first thing you want them to remember."),color=Ds.muted,style=MaterialTheme.typography.bodySmall)
     }
-    else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
-     items(memories,key={it.optString("id")}){item->
-      DsCard(Modifier.fillMaxWidth()){
-       Column(Modifier.fillMaxWidth().padding(13.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
-         Text(item.optString("title").ifBlank{s("بدون عنوان","Untitled")},Modifier.weight(1f),color=Ds.text,fontWeight=FontWeight.SemiBold)
-         DsPill("★ "+item.optInt("importance",3),Ds.accent)
-        }
-        Text(item.optString("content"),color=Ds.muted,style=MaterialTheme.typography.bodySmall)
-        val kind=item.optString("scopeType")
-        val scopeLabel=if(kind=="agent") agents.find{it.id==item.optString("scopeId")}?.name?:item.optString("scopeId") else item.optString("scopeId").replace('_',' ')
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+    else Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
+     Text(s("اضغط ضغطة مطولة على أي ذاكرة عشان تنسخها أو تعدلها أو تحذفها.","Long-press any memory to copy, edit or delete it."),color=Ds.muted,style=MaterialTheme.typography.labelMedium)
+     memories.forEach{item->
+      val itemId=item.optString("id")
+      Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).combinedClickable(onClick={},onLongClick={menuFor=itemId})){
+       DsCard(Modifier.fillMaxWidth()){
+        Column(Modifier.fillMaxWidth().padding(13.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+          Text(item.optString("title").ifBlank{s("بدون عنوان","Untitled")},Modifier.weight(1f),color=Ds.text,fontWeight=FontWeight.SemiBold)
+          DsPill("★ "+item.optInt("importance",3),Ds.accent)
+         }
+         Text(item.optString("content"),color=Ds.muted,style=MaterialTheme.typography.bodySmall)
+         val kind=item.optString("scopeType")
+         val scopeLabel=if(kind=="agent") agents.find{it.id==item.optString("scopeId")}?.name?:item.optString("scopeId") else item.optString("scopeId").replace('_',' ')
          DsPill((if(kind=="agent")s("إيجنت: ","Agent: ") else s("مجموعة: ","Group: "))+scopeLabel,Ds.violet)
-         TextButton(onClick={scope.launch{
-          try{ApiClient.request("DELETE","/v1/memory/"+item.optString("id"),token=token);memories=memories.filterNot{it.optString("id")==item.optString("id")}}
-          catch(e:Exception){error=e.message?:s("تعذر حذف الذاكرة","Could not delete memory")}
-         }}){Text(s("حذف","Delete"),color=Ds.danger)}
         }
+       }
+       DropdownMenu(expanded=menuFor==itemId,onDismissRequest={menuFor=null}){
+        DropdownMenuItem(text={Text(s("نسخ","Copy"))},onClick={
+         menuFor=null
+         val cm=ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+         cm.setPrimaryClip(android.content.ClipData.newPlainText("memory",item.optString("content")))
+        })
+        DropdownMenuItem(text={Text(s("تعديل","Edit"))},onClick={
+         menuFor=null
+         editTitle=item.optString("title");editContent=item.optString("content");editImportance=item.optInt("importance",3).toFloat();editItem=item
+        })
+        DropdownMenuItem(text={Text(s("حذف من الذاكرة","Delete"),color=Ds.danger)},onClick={
+         menuFor=null
+         scope.launch{
+          try{ApiClient.request("DELETE","/v1/memory/$itemId",token=token);memories=memories.filterNot{it.optString("id")==itemId}}
+          catch(e:Exception){error=e.message?:s("تعذر حذف الذاكرة","Could not delete memory")}
+         }
+        })
        }
       }
      }
+     Spacer(Modifier.height(6.dp))
+     OutlinedButton({confirmClearAll=true},Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=Ds.danger)){Text(s("حذف كل الذكريات نهائيًا","Delete all memories permanently"),fontWeight=FontWeight.Bold)}
+     Spacer(Modifier.height(24.dp))
     }
    }
   }
@@ -1065,6 +1159,9 @@ private fun taskStatusColor(status:String):Color=when(status){
  var error by remember{mutableStateOf<String?>(null)}
  var job by remember{mutableStateOf<Job?>(null)}
  var confirmClear by remember{mutableStateOf(false)}
+ var editingId by remember{mutableStateOf<String?>(null)}
+ var deleteTarget by remember{mutableStateOf<GroupMessage?>(null)}
+ val groupPath="/v1/groups/"+group.id+"/chat"
  val listState=rememberLazyListState()
  suspend fun load(quiet:Boolean=false){
   try{
@@ -1084,10 +1181,40 @@ private fun taskStatusColor(status:String):Color=when(status){
   while(true){ delay(if(sending) 3000L else 10000L); load(quiet=true) }
  }
  LaunchedEffect(messages.size,sending){if(messages.isNotEmpty())listState.animateScrollToItem(messages.lastIndex)}
+ fun copyText(text:String){
+  val cm=context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+  cm.setPrimaryClip(android.content.ClipData.newPlainText("message",text))
+  attachmentNotice=s("تم النسخ","Copied")
+ }
+ fun launchTurn(block:suspend()->Unit){
+  job=chatScope.launch{
+   sending=true;error=null
+   try{ block();load() }
+   catch(e:CancellationException){ throw e }
+   catch(e:Exception){ error=e.message?:s("تعذر تنفيذ العملية","The operation failed");load(quiet=true) }
+   finally{ sending=false }
+  }
+ }
+ fun regenerate(){
+  if(sending)return
+  val lastUserIdx=messages.indexOfLast{it.role=="user"}
+  if(lastUserIdx<0)return
+  messages=messages.take(lastUserIdx+1)
+  launchTurn{ ApiClient.request("POST","$groupPath/regenerate",JSONObject(),token) }
+ }
  fun send(){
   val typedText=draft.trim()
   val selectedAttachments=attachments
   if((typedText.isBlank()&&selectedAttachments.isEmpty())||sending)return
+  val editId=editingId
+  if(editId!=null){
+   val idx=messages.indexOfFirst{it.id==editId}
+   editingId=null;draft=""
+   if(idx<0)return
+   messages=messages.take(idx)+messages[idx].copy(content=typedText)
+   launchTurn{ ApiClient.request("PUT","$groupPath/messages/$editId",JSONObject().put("content",typedText),token) }
+   return
+  }
   val displayText=typedText.ifBlank{s("حلل محتوى الملفات النصية المرفقة.","Analyze the attached text files.")}
   draft="";attachments=emptyList();attachmentNotice=null
   messages=messages+GroupMessage("local-"+java.util.UUID.randomUUID(),"user",null,displayText)
@@ -1113,12 +1240,36 @@ private fun taskStatusColor(status:String):Color=when(status){
   }){Text(s("مسح","CLEAR"),color=Color(0xFFFF8A80))}},
   dismissButton={TextButton({confirmClear=false}){Text(s("إلغاء","CANCEL"))}}
  )
- Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(9.dp)){
-  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-   Box(Modifier.weight(1f)){PageHeader(groupName(group.id),back)}
-   TextButton({confirmClear=true},enabled=messages.isNotEmpty()&&!sending){Text(s("مسح الشات","Clear"),color=Color(0xFFFF8A80),fontWeight=FontWeight.Bold)}
+ deleteTarget?.let{target->
+  AlertDialog(
+   onDismissRequest={deleteTarget=null},
+   title={Text(s("حذف الرسالة؟","Delete message?"))},
+   text={Text(s("هتتمسح الرسالة نهائيًا من المحادثة.","This message will be permanently removed from the conversation."))},
+   confirmButton={TextButton({
+    deleteTarget=null
+    messages=messages.filterNot{it.id==target.id}
+    scope.launch{ try{ ApiClient.request("DELETE","$groupPath/messages/"+target.id,null,token) }catch(e:Exception){ error=e.message; load() } }
+   }){Text(s("حذف","DELETE"),color=Color(0xFFFF8A80))}},
+   dismissButton={TextButton({deleteTarget=null}){Text(s("إلغاء","CANCEL"))}}
+  )
+ }
+ Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  Surface(color=panel,shape=RoundedCornerShape(20.dp),modifier=Modifier.fillMaxWidth(),shadowElevation=4.dp){
+   Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=13.dp),verticalAlignment=Alignment.CenterVertically){
+    TextButton(back,contentPadding=PaddingValues(horizontal=8.dp,vertical=7.dp)){Text(s("رجوع","BACK"),color=muted)}
+    Surface(color=Color(0xFF12334A),shape=RoundedCornerShape(14.dp)){
+     Text(groupName(group.id).take(1).uppercase(),Modifier.padding(horizontal=15.dp,vertical=12.dp),color=cyan,fontWeight=FontWeight.Black,style=MaterialTheme.typography.titleLarge)
+    }
+    Spacer(Modifier.width(11.dp))
+    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+     Text(groupName(group.id),color=Color.White,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleMedium)
+     Text(s("فريق من "+group.agents.size+" إيجنت","Team of "+group.agents.size+" agents"),color=muted,style=MaterialTheme.typography.labelSmall)
+    }
+    TextButton({confirmClear=true},enabled=messages.isNotEmpty()&&!sending,contentPadding=PaddingValues(horizontal=10.dp,vertical=6.dp)){
+     Text(s("مسح الشات","Clear"),color=Color(0xFFFF8A80),fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelMedium)
+    }
+   }
   }
-  Text(s("الفريق ينسق الرد بين أعضائه. للتوجيه المباشر استخدم: /اسم الوكيل المهمة","The team coordinates replies. Direct command: /Agent Name task"),color=muted,style=MaterialTheme.typography.labelSmall)
   if(error!=null)Text(error!!,color=Color(0xFFFFB7B0),style=MaterialTheme.typography.bodySmall)
   Box(Modifier.weight(1f).fillMaxWidth()){
    if(loading&&messages.isEmpty())CircularProgressIndicator(Modifier.align(Alignment.Center),color=cyan)
@@ -1126,25 +1277,21 @@ private fun taskStatusColor(status:String):Color=when(status){
    else LazyColumn(Modifier.fillMaxSize(),state=listState,verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(vertical=5.dp)){
     items(messages,key={it.id}){message->
      val user=message.role=="user"
-     var menuOpen by remember{mutableStateOf(false)}
-     val speaker=if(user)s("أنت","YOU") else if(message.agentId=="chief_sayed")"Sayed" else group.agents.firstOrNull{it.first==message.agentId}?.second?:message.agentId?:s("الإيجينت","AGENT")
-     Row(Modifier.fillMaxWidth(),horizontalArrangement=if(user)Arrangement.End else Arrangement.Start){
-      Surface(color=if(user)Color(0xFF123B59) else panel2,shape=RoundedCornerShape(14.dp),modifier=Modifier.fillMaxWidth(if(user)0.92f else 1f).clip(RoundedCornerShape(14.dp)).combinedClickable(onClick={},onLongClick={menuOpen=true})){
-       Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-        Text(speaker,color=if(user)Color(0xFF8DE0FF) else cyan,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelSmall)
-        Text(message.content,color=Color.White,style=MaterialTheme.typography.bodySmall)
-        DropdownMenu(expanded=menuOpen,onDismissRequest={menuOpen=false}){
-         DropdownMenuItem(text={Text(s("نسخ","Copy"))},onClick={
-          menuOpen=false
-          val cm=context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-          cm.setPrimaryClip(android.content.ClipData.newPlainText("message",message.content))
-         })
-         if(!message.id.startsWith("local-"))DropdownMenuItem(text={Text(s("حذف","Delete"),color=Color(0xFFFF8A80))},onClick={
-          menuOpen=false
-          messages=messages.filterNot{it.id==message.id}
-          scope.launch{ try{ ApiClient.request("DELETE","/v1/groups/"+group.id+"/chat/messages/"+message.id,null,token) }catch(e:Exception){ error=e.message; load() } }
-         })
-        }
+     val speaker=if(user)null else if(message.agentId=="chief_sayed")"Sayed" else group.agents.firstOrNull{it.first==message.agentId}?.second?:message.agentId?:s("الإيجينت","AGENT")
+     val lastAgentId=messages.lastOrNull{it.role!="user"}?.id
+     ChatBubble(ChatMessage(message.id,if(user)"user" else "assistant",message.content,pending=message.id.startsWith("local-")),
+      isLast=message.id==lastAgentId,busy=sending,speaker=speaker,
+      onCopy={copyText(message.content)},
+      onEdit={editingId=message.id;draft=message.content.substringBefore("\n[Attached text files:");attachments=emptyList()},
+      onDelete={deleteTarget=message},onRegenerate={regenerate()})
+    }
+    if(sending)item{
+     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Start){
+      Surface(color=panel2,shape=RoundedCornerShape(15.dp)){
+       Row(Modifier.padding(horizontal=14.dp,vertical=11.dp),verticalAlignment=Alignment.CenterVertically){
+        CircularProgressIndicator(Modifier.size(15.dp),strokeWidth=2.dp,color=cyan)
+        Spacer(Modifier.width(9.dp))
+        Text(s("الفريق بيجهز الرد...","The team is preparing a reply..."),color=muted,style=MaterialTheme.typography.bodySmall)
        }
       }
      }
@@ -1158,7 +1305,13 @@ private fun taskStatusColor(status:String):Color=when(status){
      attachments.forEach{file->Row(Modifier.fillMaxWidth().background(panel2,RoundedCornerShape(10.dp)).padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){Text(file.name,Modifier.weight(1f),color=Color.White,style=MaterialTheme.typography.bodySmall,maxLines=1);TextButton({attachments=attachments.filterNot{it.uri==file.uri};attachmentNotice=null},contentPadding=PaddingValues(4.dp)){Text("×",color=muted)}}}
     }
     if(attachmentNotice!=null)Text(attachmentNotice!!,color=Color(0xFFFFC46B),style=MaterialTheme.typography.bodySmall)
-    OutlinedTextField(draft,{draft=it},Modifier.fillMaxWidth(),placeholder={Text(s("اكتب رسالة للفريق...","Message the team..."))},minLines=2,maxLines=5,shape=RoundedCornerShape(12.dp))
+    if(editingId!=null){
+     Row(Modifier.fillMaxWidth().background(panel2,RoundedCornerShape(10.dp)).padding(start=12.dp,end=4.dp),verticalAlignment=Alignment.CenterVertically){
+      Text(s("تعديل الرسالة — هتتبدل الردود بعدها","Editing message — later replies will be replaced"),Modifier.weight(1f),color=cyan,style=MaterialTheme.typography.labelSmall)
+      TextButton({editingId=null;draft=""}){Text(s("إلغاء","CANCEL"),color=muted)}
+     }
+    }
+    OutlinedTextField(draft,{draft=it},Modifier.fillMaxWidth(),placeholder={Text(s("اكتب رسالة للفريق...","Message the team..."))},maxLines=4,singleLine=false,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Send),keyboardActions=KeyboardActions(onSend={send()}),shape=RoundedCornerShape(14.dp))
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
      TextButton({attachmentPicker.launch(arrayOf("*/*"))},enabled=!sending){Text("+ "+s("إضافة ملف","ADD FILE"),color=cyan)}
      if(sending){
@@ -1168,7 +1321,7 @@ private fun taskStatusColor(status:String):Color=when(status){
        Text(s("إيقاف","STOP"),fontWeight=FontWeight.Bold)
       }
      }else{
-      Button({send()},enabled=draft.isNotBlank()||attachments.isNotEmpty(),shape=RoundedCornerShape(12.dp)){Text(s("إرسال للفريق","SEND TO TEAM"))}
+      Button({send()},enabled=draft.isNotBlank()||attachments.isNotEmpty(),shape=RoundedCornerShape(12.dp)){Text(if(editingId!=null)s("حفظ وإرسال","SAVE") else s("إرسال","SEND"),fontWeight=FontWeight.Bold)}
      }
     }
    }
@@ -1528,7 +1681,7 @@ private fun taskStatusColor(status:String):Color=when(status){
  }catch(e:Exception){try{refresh()}catch(_:Exception){};note=e.message?:s("تعذر التحقق من المفتاح","Could not validate credential")};busy=null}}
  val savedCount=status.values.count{it.credentialSaved}
  val implementedCount=status.values.count{it.available}
- Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+ Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
   PageHeader(s("الاتصالات والمفاتيح","Connections & keys"),back)
   DsHero(s("API CENTER","API CENTER"),s("اربط الخدمات اللي الإيجنتس بيستخدموها","Connect the services your agents use"),
    s("هنا بتحط مفاتيح OpenAI وGemini وGroq (العقول)، وGitHub وSlack وTelegram وغيرهم (الأدوات). المفاتيح بتتشفر ومحدش يقدر يشوفها تاني، وتقدر تتأكد إنها شغالة بزرار التحقق.","Add keys for the AI brains (OpenAI, Gemini, Groq) and tools (GitHub, Slack, Telegram…). Keys are encrypted and never shown again; use Validate to confirm they work.")){
@@ -1539,11 +1692,10 @@ private fun taskStatusColor(status:String):Color=when(status){
   }
   OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),placeholder={Text(s("دوّر على خدمة...","Search services..."))},singleLine=true,shape=RoundedCornerShape(15.dp))
   if(note!=null)DsCard(Modifier.fillMaxWidth(),container=Ds.surfaceHigh){Text(note!!,Modifier.padding(12.dp),color=Ds.accent,style=MaterialTheme.typography.bodySmall)}
-  LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=8.dp)){
-   items(services.filter{it.first.contains(query,true)||it.second.contains(query,true)}){(id,name)->
+  services.filter{it.first.contains(query,true)||it.second.contains(query,true)}.forEach{(id,name)->
     IntegrationCard(id,name,status[id]?:IntegrationStatus(false,id in setOf("openai","gemini","groq","github","tavily","discord","telegram","slack")),busy==id,{save(id,it)},{delete(id)},{validate(id)})
-   }
   }
+  Spacer(Modifier.height(24.dp))
  }
 }
 @Composable private fun IntegrationCard(id:String,name:String,state:IntegrationStatus,busy:Boolean,save:(String)->Unit,delete:()->Unit,validate:()->Unit){
@@ -1972,7 +2124,7 @@ private fun taskStatusColor(status:String):Color=when(status){
   }
  }
 }
-@Composable private fun ChatBubble(message:ChatMessage,isLast:Boolean=false,busy:Boolean=false,onCopy:()->Unit={},onEdit:()->Unit={},onDelete:()->Unit={},onRegenerate:()->Unit={}){
+@Composable private fun ChatBubble(message:ChatMessage,isLast:Boolean=false,busy:Boolean=false,speaker:String?=null,onCopy:()->Unit={},onEdit:()->Unit={},onDelete:()->Unit={},onRegenerate:()->Unit={}){
  val user=message.role=="user"
  var menuOpen by remember{mutableStateOf(false)}
  Row(Modifier.fillMaxWidth(),horizontalArrangement=if(user)Arrangement.End else Arrangement.Start){
@@ -1985,7 +2137,7 @@ private fun taskStatusColor(status:String):Color=when(status){
   ){
    Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-     Text(if(user)s("أنت","YOU") else s("الإيجينت","AGENT"),color=if(user)Color(0xFF8DE0FF) else cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+     Text(if(user)s("أنت","YOU") else speaker?:s("الإيجينت","AGENT"),color=if(user)Color(0xFF8DE0FF) else cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
      if(message.pending)Text(s("جارٍ الإرسال","SENDING"),color=cyan,style=MaterialTheme.typography.labelSmall)
      if(message.failed)Text(s("لم يتم الإرسال","NOT SENT"),color=Color(0xFFFFB7B0),style=MaterialTheme.typography.labelSmall)
     }
@@ -2012,6 +2164,9 @@ private fun taskStatusColor(status:String):Color=when(status){
  var message by remember{mutableStateOf<String?>(null)}
  var pdfText by remember{mutableStateOf("")}
  var pendingServerPdf by remember{mutableStateOf<ByteArray?>(null)}
+ var detailItem by remember{mutableStateOf<JSONObject?>(null)}
+ var detailIsEvent by remember{mutableStateOf(false)}
+ var confirmClearAll by remember{mutableStateOf(false)}
  val savePdf=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")){uri->
   val serverPdf=pendingServerPdf
   pendingServerPdf=null
@@ -2047,7 +2202,61 @@ private fun taskStatusColor(status:String):Color=when(status){
   finally{loading=false}
  }
  LaunchedEffect(token){load()}
- Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
+ if(confirmClearAll)AlertDialog(
+  onDismissRequest={confirmClearAll=false},
+  title={Text(s("حذف كل التقارير؟","Delete all reports?"))},
+  text={Text(s("هتتمسح كل التقارير والتنبيهات نهائيًا ومش هتتسترجع.","All reports and alerts will be permanently removed."))},
+  confirmButton={TextButton({
+   confirmClearAll=false
+   scope.launch{ try{ ApiClient.request("DELETE","/v1/operations/reports",null,token);message=s("تم حذف كل التقارير.","All reports deleted.");load() }catch(e:Exception){message=e.message} }
+  }){Text(s("حذف نهائي","DELETE"),color=Ds.danger)}},
+  dismissButton={TextButton({confirmClearAll=false}){Text(s("إلغاء","CANCEL"))}}
+ )
+ detailItem?.let{item->
+  val isEvent=detailIsEvent
+  val data=runCatching{JSONObject(item.optString(if(isEvent)"detailsJson" else "reportJson","{}"))}.getOrDefault(JSONObject())
+  AlertDialog(
+   onDismissRequest={detailItem=null},
+   title={Text(if(isEvent)eventTitle(item.optString("eventType")) else s("تقرير الساعة","Hourly report"))},
+   text={
+    Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+     @Composable fun row(label:String,value:String){
+      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+       Text(label,color=Ds.muted,style=MaterialTheme.typography.bodyMedium)
+       Text(value,color=Ds.text,fontWeight=FontWeight.SemiBold,style=MaterialTheme.typography.bodyMedium)
+      }
+     }
+     if(isEvent){
+      row(s("الوقت","Time"),item.optString("createdAt").replace("T"," ").take(16))
+      row(s("حالة المهمة","Task status"),data.optString("status").ifBlank{"-"})
+      row(s("مدة التوقف","Stalled for"),data.optInt("ageMinutes").toString()+s(" دقيقة"," min"))
+      val note=data.optString("note")
+      if(note.isNotBlank()&&note!="null"){Text(s("ملاحظة","Note"),color=Ds.accent,fontWeight=FontWeight.Bold);Text(note,color=Ds.text,style=MaterialTheme.typography.bodyMedium)}
+     }else{
+      Text(s("الفترة","Period"),color=Ds.accent,fontWeight=FontWeight.Bold)
+      row(s("من","From"),item.optString("periodStart").replace("T"," ").take(16))
+      row(s("إلى","To"),item.optString("periodEnd").replace("T"," ").take(16))
+      Text(s("الأرقام","Numbers"),color=Ds.accent,fontWeight=FontWeight.Bold)
+      row(s("مهام اتحدّثت","Tasks updated"),data.optInt("tasksUpdated").toString())
+      row(s("مكتملة","Completed"),data.optInt("completed").toString())
+      row(s("فاشلة","Failed"),data.optInt("failed").toString())
+      row(s("شغالة وقت التقرير","Active at report time"),data.optInt("activeAtGeneration").toString())
+      row(s("واقفة من غير تقدم","Stalled"),data.optInt("stalledAtGeneration").toString())
+      val known=setOf("tasksUpdated","completed","failed","activeAtGeneration","stalledAtGeneration")
+      val extra=data.keys().asSequence().filter{it !in known}.toList()
+      if(extra.isNotEmpty()){
+       Text(s("تفاصيل إضافية","More"),color=Ds.accent,fontWeight=FontWeight.Bold)
+       extra.forEach{k->val v=data.opt(k).toString();if(v.length<200)row(k,v)}
+      }
+      Text(s("الملخص","Summary"),color=Ds.accent,fontWeight=FontWeight.Bold)
+      Text(s("في الساعة دي اتحدّث ${data.optInt("tasksUpdated")} مهمة: خلص منها ${data.optInt("completed")} وفشل ${data.optInt("failed")}. وقت التقرير كان فيه ${data.optInt("activeAtGeneration")} شغالة و${data.optInt("stalledAtGeneration")} واقفة.","In this hour ${data.optInt("tasksUpdated")} tasks were updated: ${data.optInt("completed")} completed and ${data.optInt("failed")} failed. At report time ${data.optInt("activeAtGeneration")} were active and ${data.optInt("stalledAtGeneration")} stalled."),color=Ds.text,style=MaterialTheme.typography.bodyMedium)
+     }
+    }
+   },
+   confirmButton={TextButton({detailItem=null}){Text(s("إغلاق","Close"))}}
+  )
+ }
+ Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
   PageHeader(s("التقارير والمراقبة","Reports & monitoring"),back)
   DsHero(s("المراقبة","MONITORING"),s("تقارير الشغل كل ساعة","Hourly operations reports"),s("النظام بيراقب المهام، ولو مهمة وقفت أكتر من 45 دقيقة من غير تقدم بيسجل تنبيه، وبيعمل ملخص كل ساعة: كام مهمة خلصت وكام فشلت. التنبيه للعلم بس ومبيوقفش حاجة.","The system watches tasks. If one makes no progress for over 45 minutes it logs an alert, and it builds an hourly summary of completed and failed tasks. Alerts are informational only."))
   Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -2107,44 +2316,53 @@ private fun taskStatusColor(status:String):Color=when(status){
    }
   }
   if(message!=null)Text(message!!,color=if(message!!.contains("success")||message!!.contains("نجاح"))green else Color(0xFFFFC46B),style=MaterialTheme.typography.bodySmall)
-  if(loading)Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){CircularProgressIndicator()}
-  else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(9.dp)){
-   item{
-    Text(s("تقارير الساعة","Hourly reports"),color=Ds.text,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleMedium)
-   }
-   if(reports.isEmpty()) item{
-    Text(s("لا توجد تقارير بعد. سيظهر أول تقرير بعد اكتمال أول ساعة مجدولة.","No reports yet. The first report appears after the next hourly schedule completes."),color=muted,style=MaterialTheme.typography.bodySmall)
-   }
-   items(reports){item->
+  if(loading)Box(Modifier.fillMaxWidth().padding(vertical=30.dp),contentAlignment=Alignment.Center){CircularProgressIndicator(color=Ds.accent)}
+  else{
+   Text(s("تقارير الساعة","Hourly reports"),color=Ds.text,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleMedium)
+   if(reports.isEmpty())Text(s("لسه مفيش تقارير. أول تقرير هيظهر بعد أول ساعة.","No reports yet. The first one appears after the first hour."),color=Ds.muted,style=MaterialTheme.typography.bodySmall)
+   reports.forEach{item->
     val report=runCatching{JSONObject(item.optString("reportJson","{}"))}.getOrDefault(JSONObject())
-    DsCard(Modifier.fillMaxWidth()){
-     Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-      Text(item.optString("periodStart").replace("T"," ").take(16),color=Ds.accent,fontWeight=FontWeight.SemiBold,style=MaterialTheme.typography.labelMedium)
-      Text(s("المهام المحدثة: ","Tasks updated: ")+report.optInt("tasksUpdated"),color=Color.White)
-      Text(s("مكتملة: ","Completed: ")+report.optInt("completed")+"  •  "+s("فاشلة: ","Failed: ")+report.optInt("failed"),color=muted,style=MaterialTheme.typography.bodySmall)
-      Text(s("نشطة وقت التقرير: ","Active at report: ")+report.optInt("activeAtGeneration")+"  •  "+s("متوقفة: ","Stalled: ")+report.optInt("stalledAtGeneration"),color=muted,style=MaterialTheme.typography.bodySmall)
+    DsCard(Modifier.fillMaxWidth(),onClick={detailIsEvent=false;detailItem=item}){
+     Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+      Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
+       Text(item.optString("periodStart").replace("T"," ").take(16),color=Ds.text,fontWeight=FontWeight.SemiBold)
+       Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+        DsPill(s("مكتملة ","Done ")+report.optInt("completed"),Ds.ok)
+        DsPill(s("فاشلة ","Failed ")+report.optInt("failed"),if(report.optInt("failed")>0)Ds.danger else Ds.muted)
+       }
+      }
+      Text(s("التفاصيل ›","Details ›"),color=Ds.accent,style=MaterialTheme.typography.labelMedium)
      }
     }
    }
-   item{
-    Spacer(Modifier.height(5.dp))
-    Text(s("تنبيهات المراقبة","Monitoring alerts"),color=Ds.text,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleMedium)
-   }
-   if(events.isEmpty()) item{Text(s("لا توجد أحداث مراقبة مسجلة.","No monitoring events recorded."),color=muted,style=MaterialTheme.typography.bodySmall)}
-   items(events){item->
+   Spacer(Modifier.height(4.dp))
+   Text(s("تنبيهات المراقبة","Monitoring alerts"),color=Ds.text,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleMedium)
+   if(events.isEmpty())Text(s("مفيش تنبيهات.","No alerts."),color=Ds.muted,style=MaterialTheme.typography.bodySmall)
+   events.forEach{item->
     val details=runCatching{JSONObject(item.optString("detailsJson","{}"))}.getOrDefault(JSONObject())
-    DsCard(Modifier.fillMaxWidth()){
-     Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-      Text(item.optString("eventType").replace('_',' ').uppercase(),color=Ds.warn,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelMedium)
-      
-      Text(s("الحالة: ","Status: ")+details.optString("status")+" • "+details.optInt("ageMinutes")+" "+s("دقيقة دون تقدم","minutes without progress"),color=muted,style=MaterialTheme.typography.bodySmall)
+    DsCard(Modifier.fillMaxWidth(),onClick={detailIsEvent=true;detailItem=item}){
+     Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+      Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
+       Text(eventTitle(item.optString("eventType")),color=Ds.warn,fontWeight=FontWeight.SemiBold)
+       Text(item.optString("createdAt").replace("T"," ").take(16)+" • "+details.optInt("ageMinutes")+" "+s("دقيقة من غير تقدم","min without progress"),color=Ds.muted,style=MaterialTheme.typography.bodySmall)
+      }
+      Text(s("التفاصيل ›","Details ›"),color=Ds.accent,style=MaterialTheme.typography.labelMedium)
      }
     }
    }
+   if(reports.isNotEmpty()||events.isNotEmpty()){
+    Spacer(Modifier.height(6.dp))
+    OutlinedButton({confirmClearAll=true},Modifier.fillMaxWidth(),shape=RoundedCornerShape(12.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=Ds.danger)){Text(s("حذف كل التقارير نهائيًا","Delete all reports permanently"),fontWeight=FontWeight.Bold)}
+   }
+   Spacer(Modifier.height(24.dp))
   }
  }
 }
-
+@Composable private fun eventTitle(type:String):String=when(type){
+ "stale_task"->s("مهمة واقفة","Stalled task")
+ "task_stalled"->s("مهمة واقفة","Stalled task")
+ else->type.replace('_',' ').replaceFirstChar{it.uppercase()}
+}
 private fun buildOperationsPdf(content:String):PdfDocument{
  val document=PdfDocument()
  val pageWidth=595

@@ -4,7 +4,7 @@ import { AGENTS, getAgent } from "./registry";
 import { decryptProviderKey } from "../security/provider-keys";
 import { retrieveAgentMemory, retrieveAgentLessons } from "./memory";
 import { detectLeadershipRecipient, extractLatestUserRequest, isExplicitExecutionRequest } from "./intent";
-import { sanitizeUserFacing, OPERATING_PRINCIPLES, groupPlaybook, leaderPlaybook, pickModel, type ModelOverrides } from "./intelligence.ts";
+import { sanitizeUserFacing, stripLongCode, OPERATING_PRINCIPLES, groupPlaybook, leaderPlaybook, pickModel, type ModelOverrides } from "./intelligence.ts";
 import { createDiscordApproval, createGitHubApproval, createSlackApproval, createTelegramApproval } from "../github/approvals";
 
 type Brain = "openai" | "gemini" | "groq";
@@ -796,7 +796,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       ].join("\n\n");
       result = await callBrainResilient(brain, finalSystem, prompt.trim());
     }
-    return json({ ok: true, agent: { id: agent.id, name: agent.name }, provider: "provider" in result ? result.provider : provider, model: result.model, result: sanitizeUserFacing(result.text), toolsUsed });
+    return json({ ok: true, agent: { id: agent.id, name: agent.name }, provider: "provider" in result ? result.provider : provider, model: result.model, result: (agent.id === "chief_sayed" || agent.id === "secretary_sarah") ? stripLongCode(sanitizeUserFacing(result.text), /(كود|الكود|code|اعرض|show me|سورس|source)/i.test(extractLatestUserRequest(prompt))) : sanitizeUserFacing(result.text), toolsUsed });
   } catch (error) {
     const message = error instanceof Error ? error.message : "unknown_error";
     if (message === "active_task_limit_reached") return json({ error: message, message: "You already have 3 active tasks. Wait for one to finish before starting another." }, 429);
