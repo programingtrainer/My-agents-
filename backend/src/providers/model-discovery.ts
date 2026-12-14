@@ -4,12 +4,12 @@
 
 export type BrainName = "openai" | "gemini" | "groq";
 
-const EXCLUDE = /(embed|whisper|tts|transcribe|audio|realtime|image|dall-e|moderation|guard|safeguard|vision-preview|search-preview|computer-use|codex|davinci|babbage|instruct|aqa|imagen|veo|learnlm|robotics|gemma-3n|orpheus|playai|distil-whisper|prompt-guard|compound|deep-research|-live|embedding|tuning|-exp-|preview-tts|native-audio|thinking-exp)/i;
+const EXCLUDE = /(embed|whisper|tts|transcribe|audio|realtime|image|dall-e|moderation|guard|safeguard|vision-preview|search-preview|computer-use|codex|davinci|babbage|instruct|aqa|imagen|veo|learnlm|robotics|gemma-3n|orpheus|playai|distil-whisper|prompt-guard|compound|deep-research|-live|embedding|tuning|-exp-|preview-tts|native-audio|thinking-exp|customtools)/i;
 
 // Highest score wins. Earlier patterns are preferred, newer / bigger first.
 const PREFERRED: Record<BrainName, RegExp[]> = {
   openai: [/^gpt-4o-mini$/, /^gpt-4\.1-mini$/, /^gpt-4o$/, /^gpt-4\.1$/, /^gpt-5-mini$/, /^gpt-5/, /^gpt-4o-mini-/, /^gpt-4o-/, /^gpt-4/, /^gpt-3\.5-turbo$/, /^o\d-mini$/],
-  gemini: [/^gemini-2\.5-flash$/, /^gemini-2\.0-flash$/, /^gemini-flash-latest$/, /^gemini-2\.5-flash-lite$/, /^gemini-2\.0-flash-lite$/, /^gemini-2\.5-pro$/, /^gemini-.*flash/, /^gemini-.*pro/, /^gemini-/],
+  gemini: [/^gemini-[3-9](\.\d+)?-pro$/, /^gemini-[3-9](\.\d+)?-pro-preview(-\d+)?$/, /^gemini-pro-latest$/, /^gemini-2\.5-pro$/, /^gemini-[3-9](\.\d+)?-flash$/, /^gemini-[3-9](\.\d+)?-flash-preview(-\d+)?$/, /^gemini-2\.5-flash$/, /^gemini-flash-latest$/, /^gemini-2\.0-flash$/, /^gemini-2\.5-flash-lite$/, /^gemini-.*flash/, /^gemini-.*pro/, /^gemini-/],
   groq: [/^llama-3\.3-70b-versatile$/, /^llama-3\.1-70b-versatile$/, /^openai\/gpt-oss-120b$/, /^openai\/gpt-oss-20b$/, /^meta-llama\/llama-4/, /^llama-3\.1-8b-instant$/, /^qwen/, /^moonshotai\//, /^llama/, /^mixtral/, /^gemma/]
 };
 
