@@ -55,6 +55,11 @@ export async function resolveUserBrain(env: Env, userId: string, agentId: string
     }
   }
   if (!usable.length) return null;
+  // An explicit router choice is respected strictly: if the user picked a provider, never
+  // silently answer with a different one (the real error is shown instead). Automatic
+  // failover only applies when no preference is set.
+  const explicitChoice = preferredAgent || preferredGlobal;
+  if (explicitChoice && usable[0].provider === explicitChoice) return { ...usable[0], fallbacks: [] };
   return { ...usable[0], fallbacks: usable.slice(1) };
 }
 
