@@ -705,6 +705,9 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
     const maxToolCalls = (agent.id === "chief_sayed" || agent.id === "secretary_sarah") ? 8 : 6;
     let toolCalls = 0;
 
+    const isLeader = agent.id === "chief_sayed" || agent.id === "secretary_sarah";
+    let nudged = false;
+    for (;;) {
     while (toolCalls < maxToolCalls) {
       const requested = parseToolCall(result.text);
       if (!requested) break;
@@ -784,6 +787,24 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
         "Use the available tool results as evidence. If more information is essential, request one permitted tool call using the required JSON format. Otherwise answer the original user task."
       ].join("\n\n");
       result = await callBrainResilient(brain, followUpSystem, prompt.trim());
+    }
+
+    // Guard: a leader must never end a message with a promise ("I will prepare...") or claim an
+    // action (pull request, upload) that no tool actually performed. Make it act or correct itself once.
+    if (isLeader && !nudged && !parseToolCall(result.text)) {
+      const promises = /(هجهز|هنفذ|هبعت|هرفع|هعمل|هبدأ|هنزل|هفتح|ثواني و|لحظة و|I'll |I will |let me |working on it)/i.test(result.text);
+      const claimsPr = /(pull request|بول ريكويست|\bPR\b|تم رفع|رفعت|بعتّ الطلب|بعت الطلب)/i.test(result.text) && !toolsUsed.includes("github_propose_changes");
+      if (promises || claimsPr) {
+        nudged = true;
+        result = await callBrainResilient(brain, [
+          system, ...toolHistory,
+          "Your previous draft " + (claimsPr ? "claimed an upload/pull request that no tool performed" : "promised to do something later instead of doing it") + ".",
+          "Do the work NOW in this reply: if a tool is needed (github_propose_changes, ask_specialist, ...) output ONLY the tool-call JSON. If you truly cannot, say plainly and briefly why and what you need from the user. Never end with a promise, and never claim an action that a tool result does not confirm."
+        ].join("\n\n"), prompt.trim());
+        continue;
+      }
+    }
+    break;
     }
 
     // If the last permitted tool call was used, force a normal user-facing answer.

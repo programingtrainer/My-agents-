@@ -2295,6 +2295,7 @@ private fun taskStatusColor(status:String):Color=when(status){
     Text(if(exporting)s("جارٍ التصدير...","EXPORTING...") else s("تصدير PDF","EXPORT PDF"))
    }
   }
+  OutlinedButton({confirmClearAll=true},Modifier.fillMaxWidth(),enabled=!loading&&(reports.isNotEmpty()||events.isNotEmpty()),shape=RoundedCornerShape(12.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=Ds.danger)){Text(s("حذف كل التقارير نهائيًا","Delete all reports permanently"),fontWeight=FontWeight.Bold)}
   if(reports.any{it.optInt("pdfAvailable")==1}){
    OutlinedButton(
     onClick={

@@ -262,3 +262,21 @@ export async function handleGitHubRepositories(request: Request, env: Env, pathn
     return json({ error: "github_repository_failed", message: "GitHub repository creation failed. Check the connection permissions and try again." }, 502);
   }
 }
+
+
+/** Opens a pull request from an approval branch into the repository's default branch. Never throws. */
+export async function openPullRequest(
+  token: string, owner: string, repo: string, head: string, title: string, body: string
+): Promise<{ number: number; url: string } | { error: string }> {
+  try {
+    const repository = await github(token, `/repos/${owner}/${repo}`);
+    const base = String(repository.default_branch || "main");
+    const created = await github(token, `/repos/${owner}/${repo}/pulls`, "POST", {
+      title: title.slice(0, 200) || "Changes proposed by MY AGENTS",
+      head, base, body: body.slice(0, 3000), maintainer_can_modify: true
+    });
+    return { number: Number(created.number || 0), url: String(created.html_url || "") };
+  } catch (error) {
+    return { error: (error instanceof Error ? error.message : "pull_request_failed").slice(0, 160) };
+  }
+}

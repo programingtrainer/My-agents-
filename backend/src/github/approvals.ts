@@ -1,7 +1,7 @@
 import type { Env } from "../index";
 import { requireUser } from "../auth/routes";
 import { decryptProviderKey } from "../security/provider-keys";
-import { commitApprovedGitHubFiles, validateFiles } from "./repositories";
+import { commitApprovedGitHubFiles, openPullRequest, validateFiles } from "./repositories";
 import { parseDiscordWebhookUrl, validateDiscordMessage } from "../security/discord-webhook";
 import { isTelegramBotToken, isTelegramChatId, validateTelegramMessage } from "../security/telegram-bot";
 import { isSlackBotToken, isSlackChannelId, sendSlackMessage, validateSlackMessage } from "../security/slack";
@@ -553,9 +553,15 @@ export async function handleGitHubApprovals(
         credential.encrypted_key, credential.iv, user.id, "github", env.USER_KEYS_ENCRYPTION_KEY
       );
       const [owner, repo] = approval.repository.split("/");
-      result = await commitApprovedGitHubFiles(
+      const committed = await commitApprovedGitHubFiles(
         token, owner, repo, payload.files || [], payload.commitMessage || "", approval.id
       );
+      const message = payload.commitMessage || "";
+      const pullRequest = await openPullRequest(
+        token, owner, repo, committed.branch, message.split("\n")[0],
+        message + "\n\nOpened automatically by MY AGENTS after you approved it."
+      );
+      result = { ...committed, pullRequest };
     } else if (approval.provider === "discord") {
       result = await sendDiscordWebhookMessage(discordWebhookUrl || "", payload.content || "");
     } else if (approval.provider === "telegram") {
