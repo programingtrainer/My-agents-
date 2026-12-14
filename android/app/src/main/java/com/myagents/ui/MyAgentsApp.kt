@@ -452,19 +452,13 @@ fun MyAgentsApp(){
  }
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(13.dp)){
   PageHeader(s("إنشاء مستودع GitHub","CREATE GITHUB REPOSITORY"),back)
-  Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF10243A)),shape=RoundedCornerShape(20.dp)){
-   Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-    Text("GITHUB  /  PROJECT DELIVERY",color=cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
-    Text(s("اربط مشروعك بمستودعك","Connect your project to GitHub"),color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-    Text(s("سيُنشأ المستودع في حساب GitHub المرتبط، وستكون خصوصيته مفعّلة افتراضيًا.","The repository will be created in your connected GitHub account and will be private by default."),color=muted,style=MaterialTheme.typography.bodySmall)
-   }
-  }
-  OutlinedTextField(name,{name=it},Modifier.fillMaxWidth(),label={Text(s("اسم المستودع","Repository name"))},singleLine=true)
-  OutlinedTextField(description,{description=it},Modifier.fillMaxWidth(),label={Text(s("وصف المشروع (اختياري)","Project description (optional)"))},minLines=2,maxLines=4)
-  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+  DsHero("GITHUB",s("ارفع مشروعك على GitHub","Put your project on GitHub"),s("بيعمل مستودع جديد في حسابك المربوط ويرفع ملفاتك فيه. هو خاص افتراضيًا ومحدش غيرك يشوفه. لازم تكون حطيت مفتاح GitHub في مركز الاتصالات الأول.","Creates a new repository in your connected account and uploads your files. Private by default. Add your GitHub key in the Connections center first."))
+  OutlinedTextField(name,{name=it},Modifier.fillMaxWidth(),label={Text(s("اسم المستودع","Repository name"))},singleLine=true,shape=RoundedCornerShape(14.dp))
+  OutlinedTextField(description,{description=it},Modifier.fillMaxWidth(),label={Text(s("وصف المشروع (اختياري)","Project description (optional)"))},minLines=2,maxLines=4,shape=RoundedCornerShape(14.dp))
+  DsCard(Modifier.fillMaxWidth()){Row(Modifier.fillMaxWidth().padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
    Column(Modifier.weight(1f)){Text(s("مستودع خاص","Private repository"),color=Color.White,fontWeight=FontWeight.SemiBold);Text(s("لن يكون ظاهرًا للعامة.","Only you and collaborators can access it."),color=muted,style=MaterialTheme.typography.bodySmall)}
    Switch(checked=privateRepo,onCheckedChange={privateRepo=it})
-  }
+  }}
   OutlinedButton(onClick={sourcePicker.launch(arrayOf("*/*"))},Modifier.fillMaxWidth(),enabled=!busy,shape=RoundedCornerShape(13.dp)){
    Text(s("+ إضافة ملفات المشروع النصية"," + ADD PROJECT SOURCE FILES"))
   }
@@ -885,6 +879,8 @@ private fun taskStatusColor(status:String):Color=when(status){
  val scopes=if(scopeType=="agent") agents.filter{it.id!="chief_sayed"&&it.id!="secretary_sarah"}.map{it.id to it.name} else groups.map{it to it.replace('_',' ').uppercase()}
  var scopeId by remember{mutableStateOf(groups.firstOrNull().orEmpty())}
  var expanded by remember{mutableStateOf(false)}
+ var tab by remember{mutableIntStateOf(0)}
+ var showHelp by remember{mutableStateOf(true)}
  suspend fun loadMemories(){
   loading=true
   try{
@@ -901,93 +897,111 @@ private fun taskStatusColor(status:String):Color=when(status){
   val options=if(scopeType=="agent") agents.filter{it.id!="chief_sayed"&&it.id!="secretary_sarah"}.map{it.id} else groups
   if(scopeId !in options) scopeId=options.firstOrNull().orEmpty()
  }
- Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
-  PageHeader(s("ذاكرة الوكلاء","AGENT MEMORY"),back)
-  Text(s("احفظ ملاحظات دائمة. الذاكرة الخاصة بالوكيل لا يراها إلا هذا الوكيل، وذاكرة المجموعة متاحة لوكلائها. كل البيانات معزولة حسب حسابك.","Save durable notes. Agent memories are private to that agent; group memories are shared only with agents in that group. All records are isolated to your account."),color=muted,style=MaterialTheme.typography.bodySmall)
-  Card(colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(18.dp)){
-   Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(9.dp)){
-    Text(s("إضافة ذاكرة جديدة","ADD A MEMORY"),color=cyan,fontWeight=FontWeight.Bold)
-    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-     FilterChip(selected=scopeType=="group",onClick={scopeType="group"},label={Text(s("مجموعة","GROUP"))})
-     FilterChip(selected=scopeType=="agent",onClick={scopeType="agent"},label={Text(s("وكيل","AGENT"))})
-    }
-    Box{
-     OutlinedButton(onClick={expanded=true},Modifier.fillMaxWidth(),enabled=scopes.isNotEmpty()){
-      Text(scopes.find{it.first==scopeId}?.second?:scopeId.ifBlank{s("اختر النطاق","Choose scope")},color=Color.White)
-     }
-     DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){
-      scopes.forEach{(id,label)->
-       DropdownMenuItem(text={Text(label)},onClick={scopeId=id;expanded=false})
+
+ Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+  PageHeader(s("ذاكرة الوكلاء","Agent memory"),back)
+  if(showHelp)DsHero(s("إيه دي؟","WHAT IS THIS?"),s("الإيجنتس بيفتكروا اللي تعلّمهم إياه","Agents remember what you teach them"),
+   s("الذاكرة هي معلومات بتحفظها مرة واحدة (اسم مشروعك، أسلوبك، قواعد بتحبها)، والإيجنتس بيستخدموها في كل ردودهم من غير ما تكررها. مثال: «ردودك دايمًا بالعربي المختصر» أو «مشروعي اسمه My Agents». وكمان بيتعلموا لوحدهم من تقييمك للمهام.","Memory is information you save once (your project, your style, rules you like). Agents use it in every reply so you never repeat yourself. They also learn on their own from your task ratings.")){
+   TextButton({showHelp=false},contentPadding=PaddingValues(0.dp)){Text(s("فهمت، اخفي الشرح","Got it, hide"),color=Ds.accent)}
+  }
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+   DsStat(memories.size.toString(),s("ذكريات محفوظة","Saved"),Ds.accent,Modifier.weight(1f))
+   DsStat(lessons.size.toString(),s("دروس اتعلّمها","Learned"),Ds.violet,Modifier.weight(1f))
+  }
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+   DsChip(s("المحفوظ","Saved")+(if(tab==0)" •" else ""),{tab=0})
+   DsChip(s("إضافة ذاكرة","Add")+(if(tab==1)" •" else ""),{tab=1})
+   DsChip(s("اللي اتعلّموه","Learned")+(if(tab==2)" •" else ""),{tab=2})
+  }
+  if(error!=null)Text(error!!,color=Ds.warn,style=MaterialTheme.typography.bodySmall)
+  when(tab){
+   1->Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+    DsCard(Modifier.fillMaxWidth()){
+     Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+      Text(s("مين يفتكرها؟","Who remembers it?"),color=Ds.text,fontWeight=FontWeight.Bold)
+      Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+       FilterChip(selected=scopeType=="group",onClick={scopeType="group"},label={Text(s("مجموعة كاملة","A whole group"))})
+       FilterChip(selected=scopeType=="agent",onClick={scopeType="agent"},label={Text(s("إيجنت واحد","One agent"))})
+      }
+      Box{
+       OutlinedButton(onClick={expanded=true},Modifier.fillMaxWidth(),enabled=scopes.isNotEmpty(),shape=RoundedCornerShape(12.dp)){
+        Text(scopes.find{it.first==scopeId}?.second?:scopeId.ifBlank{s("اختر","Choose")},color=Ds.text)
+       }
+       DropdownMenu(expanded=expanded,onDismissRequest={expanded=false}){
+        scopes.forEach{(id,label)->DropdownMenuItem(text={Text(label)},onClick={scopeId=id;expanded=false})}
+       }
+      }
+      OutlinedTextField(title,{title=it},Modifier.fillMaxWidth(),label={Text(s("عنوان قصير","Short title"))},singleLine=true,shape=RoundedCornerShape(12.dp))
+      OutlinedTextField(content,{content=it},Modifier.fillMaxWidth(),label={Text(s("المعلومة اللي عايزهم يفتكروها","What should they remember?"))},minLines=3,maxLines=6,shape=RoundedCornerShape(12.dp))
+      OutlinedTextField(tags,{tags=it},Modifier.fillMaxWidth(),label={Text(s("كلمات مفتاحية (اختياري)","Keywords (optional)"))},singleLine=true,shape=RoundedCornerShape(12.dp))
+      Text(s("الأهمية: ","Importance: ")+importance.toInt()+" / 5",color=Ds.muted,style=MaterialTheme.typography.labelMedium)
+      Slider(value=importance,onValueChange={importance=it},valueRange=1f..5f,steps=3)
+      Button(onClick={scope.launch{
+       busy=true;error=null
+       try{
+        val tagArray=JSONArray()
+        tags.split(',').map{it.trim()}.filter{it.isNotBlank()}.take(10).forEach{tagArray.put(it)}
+        val body=JSONObject().put("scopeType",scopeType).put("scopeId",scopeId).put("title",title.trim()).put("content",content.trim()).put("tags",tagArray).put("importance",importance.toInt())
+        ApiClient.request("POST","/v1/memory",body,token)
+        title="";content="";tags=""
+        loadMemories()
+        tab=0
+       }catch(e:Exception){error=e.message?:s("تعذر حفظ الذاكرة","Could not save memory")}
+       finally{busy=false}
+      }},Modifier.fillMaxWidth(),enabled=!busy&&scopeId.isNotBlank()&&content.isNotBlank(),shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(vertical=12.dp)){
+       if(busy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp,color=Color.White) else Text(s("حفظ","Save"),fontWeight=FontWeight.Bold)
       }
      }
     }
-    OutlinedTextField(title,{title=it},Modifier.fillMaxWidth(),label={Text(s("عنوان الذاكرة","Memory title"))},singleLine=true)
-    OutlinedTextField(content,{content=it},Modifier.fillMaxWidth(),label={Text(s("المعلومة أو الدرس","Memory content"))},minLines=3,maxLines=5)
-    OutlinedTextField(tags,{tags=it},Modifier.fillMaxWidth(),label={Text(s("وسوم مفصولة بفواصل (اختياري)","Tags, comma separated (optional)"))},singleLine=true)
-    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
-     Text(s("الأهمية","IMPORTANCE")+": "+importance.toInt(),color=muted)
-     Slider(value=importance,onValueChange={importance=it},valueRange=1f..5f,steps=3,modifier=Modifier.weight(1f))
-    }
-    Button(onClick={scope.launch{
-     busy=true;error=null
-     try{
-      val tagArray=JSONArray()
-      tags.split(',').map{it.trim()}.filter{it.isNotBlank()}.take(10).forEach{tagArray.put(it)}
-      val body=JSONObject().put("scopeType",scopeType).put("scopeId",scopeId).put("title",title.trim()).put("content",content.trim()).put("tags",tagArray).put("importance",importance.toInt())
-      ApiClient.request("POST","/v1/memory",body,token)
-      title="";content="";tags=""
-      loadMemories()
-     }catch(e:Exception){error=e.message?:s("تعذر حفظ الذاكرة","Could not save memory")}
-     finally{busy=false}
-    }},Modifier.fillMaxWidth(),enabled=!busy&&scopeId.isNotBlank()&&content.isNotBlank(),shape=RoundedCornerShape(12.dp)){
-     if(busy)CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp) else Text(s("حفظ الذاكرة","SAVE MEMORY"))
-    }
    }
-  }
-  if(lessons.isNotEmpty()){
-   Text(s("التعلّم من تقييمات المهام","LEARNING FROM TASK FEEDBACK"),color=Color.White,fontWeight=FontWeight.Bold)
-   lessons.take(4).forEach{lesson->
-    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(13.dp)){
-     Column(Modifier.padding(10.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-      val kind=lesson.optString("scopeType")
-      val scopeLabel=when(kind){"agent"->agents.find{it.id==lesson.optString("scopeId")}?.name?:lesson.optString("scopeId");"group"->lesson.optString("scopeId").replace('_',' ').uppercase();else->s("عام لحسابك","ACCOUNT-WIDE")}
-      Text(scopeLabel+" · "+lesson.optString("sentiment").uppercase(),color=cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
-      Text(lesson.optString("lesson"),color=Color(0xFFD5E1EF),style=MaterialTheme.typography.bodySmall)
+   2->LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
+    if(lessons.isEmpty())item{Text(s("لسه مفيش دروس. لما تقيّم مهمة وتكتب ملاحظاتك، الإيجنتس بيتعلموا منها وتظهر هنا.","No lessons yet. Rate a task and write feedback; agents learn from it and it shows up here."),color=Ds.muted,style=MaterialTheme.typography.bodySmall)}
+    items(lessons){lesson->
+     DsCard(Modifier.fillMaxWidth()){
+      Column(Modifier.padding(13.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+       val kind=lesson.optString("scopeType")
+       val scopeLabel=when(kind){"agent"->agents.find{it.id==lesson.optString("scopeId")}?.name?:lesson.optString("scopeId");"group"->lesson.optString("scopeId").replace('_',' ');else->s("كل الفريق","Whole team")}
+       Row(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+        DsPill(scopeLabel,Ds.violet)
+        DsPill(if(lesson.optString("sentiment")=="improve")s("تحسين","Improve") else s("شغال كويس","Works well"),if(lesson.optString("sentiment")=="improve")Ds.warn else Ds.ok)
+       }
+       Text(lesson.optString("lesson"),color=Ds.text,style=MaterialTheme.typography.bodySmall)
+      }
      }
     }
    }
-  }
-  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-   Text(s("الذكريات المحفوظة","SAVED MEMORIES"),color=Color.White,fontWeight=FontWeight.Bold)
-   TextButton(onClick={scope.launch{loadMemories()}},enabled=!loading){Text(s("تحديث","REFRESH"),color=cyan)}
-  }
-  if(error!=null)Text(error!!,color=Color(0xFFFFC46B),style=MaterialTheme.typography.bodySmall)
-  if(loading)Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){CircularProgressIndicator(color=cyan)}
-  else if(memories.isEmpty())Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){Text(s("لا توجد ذكريات محفوظة حتى الآن.","No memories saved yet."),color=muted)}
-  else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
-   items(memories,key={it.optString("id")}){item->
-    Card(colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(15.dp)){
-     Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-      Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
-       Text(item.optString("title").ifBlank{s("بدون عنوان","Untitled")},Modifier.weight(1f),color=Color.White,fontWeight=FontWeight.SemiBold)
-       Text("★ "+item.optInt("importance",3),color=cyan,style=MaterialTheme.typography.labelSmall)
+   else->{
+    if(loading)Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){CircularProgressIndicator(color=Ds.accent)}
+    else if(memories.isEmpty())Column(Modifier.fillMaxWidth().weight(1f),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
+     Text(s("مفيش ذكريات لسه","Nothing saved yet"),color=Ds.text,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleMedium)
+     Text(s("دوس «إضافة ذاكرة» واكتب أول معلومة عايزهم يفتكروها.","Tap “Add” and write the first thing you want them to remember."),color=Ds.muted,style=MaterialTheme.typography.bodySmall)
+    }
+    else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){
+     items(memories,key={it.optString("id")}){item->
+      DsCard(Modifier.fillMaxWidth()){
+       Column(Modifier.fillMaxWidth().padding(13.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+         Text(item.optString("title").ifBlank{s("بدون عنوان","Untitled")},Modifier.weight(1f),color=Ds.text,fontWeight=FontWeight.SemiBold)
+         DsPill("★ "+item.optInt("importance",3),Ds.accent)
+        }
+        Text(item.optString("content"),color=Ds.muted,style=MaterialTheme.typography.bodySmall)
+        val kind=item.optString("scopeType")
+        val scopeLabel=if(kind=="agent") agents.find{it.id==item.optString("scopeId")}?.name?:item.optString("scopeId") else item.optString("scopeId").replace('_',' ')
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+         DsPill((if(kind=="agent")s("إيجنت: ","Agent: ") else s("مجموعة: ","Group: "))+scopeLabel,Ds.violet)
+         TextButton(onClick={scope.launch{
+          try{ApiClient.request("DELETE","/v1/memory/"+item.optString("id"),token=token);memories=memories.filterNot{it.optString("id")==item.optString("id")}}
+          catch(e:Exception){error=e.message?:s("تعذر حذف الذاكرة","Could not delete memory")}
+         }}){Text(s("حذف","Delete"),color=Ds.danger)}
+        }
+       }
       }
-      Text(item.optString("content"),color=Color(0xFFD5E1EF),style=MaterialTheme.typography.bodySmall)
-      val kind=item.optString("scopeType")
-      val scopeLabel=if(kind=="agent") agents.find{it.id==item.optString("scopeId")}?.name?:item.optString("scopeId") else item.optString("scopeId").replace('_',' ').uppercase()
-      Text((if(kind=="agent")"AGENT · " else "GROUP · ")+scopeLabel,color=muted,style=MaterialTheme.typography.labelSmall)
-      if(item.optString("tags").isNotBlank())Text(item.optString("tags"),color=muted,style=MaterialTheme.typography.labelSmall)
-      TextButton(onClick={scope.launch{
-       try{ApiClient.request("DELETE","/v1/memory/"+item.optString("id"),token=token);memories=memories.filterNot{it.optString("id")==item.optString("id")}}
-       catch(e:Exception){error=e.message?:s("تعذر حذف الذاكرة","Could not delete memory")}
-      }},modifier=Modifier.align(Alignment.End)){Text(s("حذف","DELETE"),color=Color(0xFFFF8A80))}
      }
     }
    }
   }
  }
 }
-
 @Composable private fun AgentGroupDirectory(token:String,back:()->Unit,openGroup:(AgentGroup)->Unit){
  var groups by remember{mutableStateOf<List<AgentGroup>>(emptyList())}
  var loading by remember{mutableStateOf(true)}
@@ -1514,33 +1528,17 @@ private fun taskStatusColor(status:String):Color=when(status){
  }catch(e:Exception){try{refresh()}catch(_:Exception){};note=e.message?:s("تعذر التحقق من المفتاح","Could not validate credential")};busy=null}}
  val savedCount=status.values.count{it.credentialSaved}
  val implementedCount=status.values.count{it.available}
- Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
-  PageHeader(s("مركز الاتصالات","INTEGRATION CENTER"),back)
-  Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF10243A)),shape=RoundedCornerShape(20.dp)){
-   Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
-    Text(s("بوابة ربط الخدمات","SERVICE CONNECTION HUB"),color=cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
-    Text(s("كل اتصالاتك في مكان واحد","All your connections in one place"),color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-    Text(s("احفظ مفاتيح الخدمات بشكل مشفر، وتابع حالة كل اتصال.","Store service keys securely and monitor each connection."),color=muted,style=MaterialTheme.typography.bodySmall)
-    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-     Surface(color=Color(0xFF0B1B2B),shape=RoundedCornerShape(12.dp)){
-      Column(Modifier.padding(horizontal=13.dp,vertical=9.dp)){
-       Text(savedCount.toString(),color=cyan,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge)
-       Text(s("مفاتيح محفوظة","KEYS SAVED"),color=muted,style=MaterialTheme.typography.labelSmall)
-      }
-     }
-     Surface(color=Color(0xFF0B1B2B),shape=RoundedCornerShape(12.dp)){
-      Column(Modifier.padding(horizontal=13.dp,vertical=9.dp)){
-       Text(implementedCount.toString(),color=Color.White,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge)
-       Text(s("تكاملات مفعّلة برمجيًا","IMPLEMENTED"),color=muted,style=MaterialTheme.typography.labelSmall)
-      }
-     }
-    }
+ Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+  PageHeader(s("الاتصالات والمفاتيح","Connections & keys"),back)
+  DsHero(s("API CENTER","API CENTER"),s("اربط الخدمات اللي الإيجنتس بيستخدموها","Connect the services your agents use"),
+   s("هنا بتحط مفاتيح OpenAI وGemini وGroq (العقول)، وGitHub وSlack وTelegram وغيرهم (الأدوات). المفاتيح بتتشفر ومحدش يقدر يشوفها تاني، وتقدر تتأكد إنها شغالة بزرار التحقق.","Add keys for the AI brains (OpenAI, Gemini, Groq) and tools (GitHub, Slack, Telegram…). Keys are encrypted and never shown again; use Validate to confirm they work.")){
+   Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
+    DsStat(savedCount.toString(),s("مفاتيح محفوظة","Keys saved"),Ds.accent,Modifier.weight(1f))
+    DsStat(implementedCount.toString(),s("خدمات مدعومة","Supported"),Ds.ok,Modifier.weight(1f))
    }
   }
-  OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),label={Text(s("ابحث عن خدمة أو مزوّد...","Search services and providers..."))},singleLine=true,shape=RoundedCornerShape(15.dp))
-  if(note!=null)Surface(color=Color(0xFF172B3D),shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()){
-   Text(note!!,Modifier.padding(11.dp),color=cyan,style=MaterialTheme.typography.bodySmall)
-  }
+  OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),placeholder={Text(s("دوّر على خدمة...","Search services..."))},singleLine=true,shape=RoundedCornerShape(15.dp))
+  if(note!=null)DsCard(Modifier.fillMaxWidth(),container=Ds.surfaceHigh){Text(note!!,Modifier.padding(12.dp),color=Ds.accent,style=MaterialTheme.typography.bodySmall)}
   LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=8.dp)){
    items(services.filter{it.first.contains(query,true)||it.second.contains(query,true)}){(id,name)->
     IntegrationCard(id,name,status[id]?:IntegrationStatus(false,id in setOf("openai","gemini","groq","github","tavily","discord","telegram","slack")),busy==id,{save(id,it)},{delete(id)},{validate(id)})
@@ -1560,15 +1558,15 @@ private fun taskStatusColor(status:String):Color=when(status){
   state.available->s("لا يوجد مفتاح محفوظ","No key saved")
   else->s("التكامل غير مفعّل بعد","Integration not implemented yet")
  }
- Card(Modifier.fillMaxWidth().animateContentSize().clickable{expanded=!expanded},colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(17.dp),elevation=CardDefaults.cardElevation(defaultElevation=3.dp)){
-  Column(Modifier.padding(13.dp)){
+ DsCard(Modifier.fillMaxWidth().animateContentSize(),onClick={expanded=!expanded}){
+  Column(Modifier.padding(14.dp)){
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-    Column{
-     Text(name,color=Color.White,style=MaterialTheme.typography.titleMedium)
-     Text(statusText,color=if(state.credentialSaved&&state.validationStatus=="valid")green else if(state.validationStatus=="rejected")Color(0xFFFF8A80) else muted,style=MaterialTheme.typography.bodySmall)
+    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+     Text(name,color=Ds.text,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+     DsPill(statusText,if(state.credentialSaved&&state.validationStatus=="valid")Ds.ok else if(state.validationStatus=="rejected")Ds.danger else if(state.credentialSaved)Ds.accent else Ds.muted)
      state.validatedAt?.let{Text(s("آخر تحقق: ","Last checked: ")+it.replace("T"," ").take(16),color=muted,style=MaterialTheme.typography.labelSmall)}
     }
-    Text(if(expanded)"−" else "+",color=cyan,fontSize=22.sp)
+    Text(if(expanded)"−" else "+",color=Ds.accent,fontSize=22.sp)
    }
    AnimatedVisibility(expanded){
     Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
@@ -1599,29 +1597,31 @@ private fun taskStatusColor(status:String):Color=when(status){
    if(chosen !in configured) note=s("لا يوجد مزود ذكاء اصطناعي متصل بعد. أضف مفتاح API أولاً.","No AI provider is connected yet. Add an API key first.")
   }catch(e:Exception){note=e.message}
  }
- Column(Modifier.fillMaxSize()){
-  PageHeader(if(agent==null)s("الراوتر والاتصال","AI ROUTER") else s("اختيار عقل الإيجينت","SELECT AGENT BRAIN"),back)
-  Text(if(agent==null)s("اختر العقل الافتراضي الذي سيشغّل الإيجينتات.","Choose the default AI brain for your agents.") else s("اختر العقل المسؤول عن "+agent.name,"Choose the AI brain for "+agent.name),color=muted)
-  Spacer(Modifier.height(12.dp))
+  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+  PageHeader(if(agent==null)s("الراوتر","AI Router") else s("عقل الإيجنت","Agent brain"),back)
+  DsHero(s("إيه ده؟","WHAT IS THIS?"),if(agent==null)s("اختار الذكاء اللي بيشغّل الفريق","Pick the AI that powers your team") else s("اختار الذكاء بتاع "+agent.name,"Pick the AI for "+agent.name),
+   s("الراوتر بيحدد أنهي مزود (OpenAI أو Gemini أو Groq) يجاوب. اللي تختاره هو اللي هيتستخدم فعلاً، ولو فشل هتشوف السبب الحقيقي. لو مختارتش حاجة، النظام بيجرب المتاح تلقائي.","The router decides which provider answers. The one you pick is the one used, and if it fails you see the real reason. With no choice, the system tries what is available."))
   brains.forEach{(id,label)->
    val isReady=id in configured
-   Card(Modifier.fillMaxWidth().padding(bottom=9.dp).clickable(enabled=isReady){chosen=id},colors=CardDefaults.cardColors(containerColor=if(chosen==id)Color(0xFF15334A) else panel),shape=RoundedCornerShape(16.dp),elevation=CardDefaults.cardElevation(defaultElevation=3.dp)){
-    Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-     Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
-      Text(label,color=Color.White,style=MaterialTheme.typography.titleLarge)
-      Text(when(id){"openai"->"OpenAI";"gemini"->"Google AI";else->"Groq"},color=muted)
-      Text(if(isReady)s("مفتاح محفوظ وجاهز","API key saved · Ready") else s("يحتاج مفتاح API","API key required"),color=if(isReady)green else muted,style=MaterialTheme.typography.labelSmall)
+   val picked=chosen==id
+   DsCard(Modifier.fillMaxWidth(),onClick=if(isReady)({chosen=id}) else null,container=if(picked)Ds.surfaceHigh else Ds.surface){
+    Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
+     DsAvatar(label.take(1).uppercase(),size=44.dp,brush=if(picked)Ds.brandBrush else Brush.linearGradient(listOf(Ds.line,Ds.line)))
+     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
+      Text(label,color=Ds.text,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
+      Text(when(id){"openai"->"OpenAI";"gemini"->"Google AI";else->"Groq"},color=Ds.muted,style=MaterialTheme.typography.bodySmall)
      }
-     Text(if(chosen==id)s("محدد","SELECTED") else if(isReady)s("اختيار","SELECT") else s("غير متصل","OFFLINE"),color=if(isReady)cyan else muted)
+     DsPill(if(picked)s("مختار","Selected") else if(isReady)s("جاهز","Ready") else s("محتاج مفتاح","Key needed"),if(picked)Ds.accent else if(isReady)Ds.ok else Ds.muted)
     }
    }
   }
-  if(note!=null)Text(note!!,color=if(configured.isEmpty())Color(0xFFFFC46B) else Color(0xFFFF8A80))
+  if(note!=null)Text(note!!,color=if(configured.isEmpty())Ds.warn else Ds.danger,style=MaterialTheme.typography.bodySmall)
   Spacer(Modifier.weight(1f))
   Button({scope.launch{busy=true;try{ApiClient.request("POST","/v1/router",JSONObject().put("provider",chosen).put("agentId",agent?.id?: "*"),token);note=s("تم حفظ العقل المحدد","Selected brain saved")}catch(e:Exception){note=e.message};busy=false}},Modifier.fillMaxWidth().height(52.dp),enabled=!busy&&chosen in configured,shape=RoundedCornerShape(14.dp)){
    Text(if(busy)s("جارٍ الحفظ...","SAVING...") else s("حفظ الاختيار","SAVE SELECTION"))
   }
-  Text(s("المزودات غير المتصلة مش هتظهر كاختيار متاح. أضف المفتاح من مركز API.","Unconnected providers cannot be selected. Add a key in API Center."),color=muted,style=MaterialTheme.typography.bodySmall)
+
+  Text(s("المزودات من غير مفتاح مش بتظهر كاختيار. أضف المفتاح من مركز الاتصالات.","Providers without a key cannot be selected. Add the key in the Connections center."),color=Ds.muted,style=MaterialTheme.typography.bodySmall)
  }
 }
 @Composable private fun AgentDirectory(agents:List<Agent>,back:()->Unit,open:(Agent)->Unit){
@@ -2048,14 +2048,8 @@ private fun taskStatusColor(status:String):Color=when(status){
  }
  LaunchedEffect(token){load()}
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
-  PageHeader(s("مركز التقارير والمراقبة","OPERATIONS & REPORTS"),back)
-  Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF10243A)),shape=RoundedCornerShape(18.dp)){
-   Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
-    Text("MY AGENTS  /  OPERATIONS DESK",color=cyan,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelSmall)
-    Text(s("ملخصات تشغيل دورية","Scheduled operations snapshots"),color=Color.White,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleLarge)
-    Text(s("يرصد النظام المهام التي لم تسجل تقدمًا لأكثر من 45 دقيقة، وينشئ ملخصًا لكل ساعة مكتملة. التنبيه لا يوقف المهمة تلقائيًا.","The monitor flags tasks with no progress for over 45 minutes and stores a snapshot for each completed hour. It does not automatically terminate a running task."),color=muted,style=MaterialTheme.typography.bodySmall)
-   }
-  }
+  PageHeader(s("التقارير والمراقبة","Reports & monitoring"),back)
+  DsHero(s("المراقبة","MONITORING"),s("تقارير الشغل كل ساعة","Hourly operations reports"),s("النظام بيراقب المهام، ولو مهمة وقفت أكتر من 45 دقيقة من غير تقدم بيسجل تنبيه، وبيعمل ملخص كل ساعة: كام مهمة خلصت وكام فشلت. التنبيه للعلم بس ومبيوقفش حاجة.","The system watches tasks. If one makes no progress for over 45 minutes it logs an alert, and it builds an hourly summary of completed and failed tasks. Alerts are informational only."))
   Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
    OutlinedButton(onClick={scope.launch{load()}},enabled=!loading,modifier=Modifier.weight(1f)){
     Text(s("تحديث","REFRESH"))
@@ -2116,16 +2110,16 @@ private fun taskStatusColor(status:String):Color=when(status){
   if(loading)Box(Modifier.fillMaxWidth().weight(1f),contentAlignment=Alignment.Center){CircularProgressIndicator()}
   else LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(9.dp)){
    item{
-    Text(s("التقارير بالساعة","HOURLY REPORTS"),color=cyan,fontWeight=FontWeight.Bold)
+    Text(s("تقارير الساعة","Hourly reports"),color=Ds.text,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleMedium)
    }
    if(reports.isEmpty()) item{
     Text(s("لا توجد تقارير بعد. سيظهر أول تقرير بعد اكتمال أول ساعة مجدولة.","No reports yet. The first report appears after the next hourly schedule completes."),color=muted,style=MaterialTheme.typography.bodySmall)
    }
    items(reports){item->
     val report=runCatching{JSONObject(item.optString("reportJson","{}"))}.getOrDefault(JSONObject())
-    Card(colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(14.dp)){
-     Column(Modifier.fillMaxWidth().padding(13.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
-      Text(item.optString("periodStart"),color=cyan,fontWeight=FontWeight.SemiBold,style=MaterialTheme.typography.labelMedium)
+    DsCard(Modifier.fillMaxWidth()){
+     Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+      Text(item.optString("periodStart").replace("T"," ").take(16),color=Ds.accent,fontWeight=FontWeight.SemiBold,style=MaterialTheme.typography.labelMedium)
       Text(s("المهام المحدثة: ","Tasks updated: ")+report.optInt("tasksUpdated"),color=Color.White)
       Text(s("مكتملة: ","Completed: ")+report.optInt("completed")+"  •  "+s("فاشلة: ","Failed: ")+report.optInt("failed"),color=muted,style=MaterialTheme.typography.bodySmall)
       Text(s("نشطة وقت التقرير: ","Active at report: ")+report.optInt("activeAtGeneration")+"  •  "+s("متوقفة: ","Stalled: ")+report.optInt("stalledAtGeneration"),color=muted,style=MaterialTheme.typography.bodySmall)
@@ -2134,15 +2128,15 @@ private fun taskStatusColor(status:String):Color=when(status){
    }
    item{
     Spacer(Modifier.height(5.dp))
-    Text(s("أحداث المراقبة","MONITORING EVENTS"),color=cyan,fontWeight=FontWeight.Bold)
+    Text(s("تنبيهات المراقبة","Monitoring alerts"),color=Ds.text,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleMedium)
    }
    if(events.isEmpty()) item{Text(s("لا توجد أحداث مراقبة مسجلة.","No monitoring events recorded."),color=muted,style=MaterialTheme.typography.bodySmall)}
    items(events){item->
     val details=runCatching{JSONObject(item.optString("detailsJson","{}"))}.getOrDefault(JSONObject())
-    Card(colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(14.dp)){
-     Column(Modifier.fillMaxWidth().padding(13.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-      Text(item.optString("eventType").uppercase(),color=Color(0xFFFFC46B),fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelMedium)
-      Text(s("المهمة: ","Task: ")+item.optString("taskId"),color=Color.White,style=MaterialTheme.typography.bodySmall)
+    DsCard(Modifier.fillMaxWidth()){
+     Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+      Text(item.optString("eventType").replace('_',' ').uppercase(),color=Ds.warn,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.labelMedium)
+      
       Text(s("الحالة: ","Status: ")+details.optString("status")+" • "+details.optInt("ageMinutes")+" "+s("دقيقة دون تقدم","minutes without progress"),color=muted,style=MaterialTheme.typography.bodySmall)
      }
     }
@@ -2191,6 +2185,16 @@ private fun buildOperationsPdf(content:String):PdfDocument{
  return document
 }
 
+@Composable private fun DsHero(kicker:String,title:String,body:String,content:@Composable ColumnScope.()->Unit={}){
+ Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Ds.heroBrush).padding(18.dp)){
+  Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+   Text(kicker,color=Ds.accent,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+   Text(title,color=Ds.text,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+   Text(body,color=Ds.muted,style=MaterialTheme.typography.bodySmall)
+   content()
+  }
+ }
+}
 @Composable private fun PageHeader(title:String,back:()->Unit){
  Row(Modifier.fillMaxWidth().padding(bottom=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
   Surface(Modifier.size(40.dp).clip(CircleShape).clickable(onClick=back),color=Ds.surfaceHigh,shape=CircleShape,border=BorderStroke(1.dp,Ds.line)){
