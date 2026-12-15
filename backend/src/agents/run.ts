@@ -217,7 +217,7 @@ async function callModel(provider: Brain, key: string, model: string, system: st
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: { temperature: 0.4, maxOutputTokens: maxTokens }
+      generationConfig: { temperature: 0.4, maxOutputTokens: Math.max(maxTokens, 16384) }
     })
   });
   const raw = await response.text();
@@ -250,7 +250,7 @@ async function candidateModels(provider: Brain, key: string, forceRefresh: boole
 }
 
 /** One provider, with model discovery, model fallback and short retries. */
-export async function callBrain(provider: Brain, key: string, system: string, prompt: string, maxTokens = 4096): Promise<{ text: string; model: string }> {
+export async function callBrain(provider: Brain, key: string, system: string, prompt: string, maxTokens = 8192): Promise<{ text: string; model: string }> {
   let models = await candidateModels(provider, key, false);
   let refreshed = false;
   let lastError: Error = new Error(provider + "_provider_error_404:no_model_available");
@@ -278,7 +278,7 @@ export async function callBrain(provider: Brain, key: string, system: string, pr
 
 /** Tries the preferred provider, then the user's other configured providers. */
 export async function callBrainResilient(
-  brain: ResolvedBrain, system: string, prompt: string, maxTokens = 4096
+  brain: ResolvedBrain, system: string, prompt: string, maxTokens = 8192
 ): Promise<{ text: string; model: string; provider: Brain }> {
   const chain = [{ provider: brain.provider, key: brain.key }, ...(brain.fallbacks || [])];
   let firstError: Error | null = null;
@@ -298,23 +298,43 @@ export async function callBrainResilient(
 
 type ToolCall = { tool: string; arguments: Record<string, unknown> };
 
+/** Escape raw control characters that models leave inside JSON string values. */
+function repairJsonStrings(src: string): string {
+  let out = ""; let inString = false; let escaped = false;
+  for (const ch of src) {
+    if (inString) {
+      if (escaped) { escaped = false; out += ch; continue; }
+      if (ch === "\\") { escaped = true; out += ch; continue; }
+      if (ch === '"') { inString = false; out += ch; continue; }
+      if (ch === "\n") { out += "\\n"; continue; }
+      if (ch === "\r") { continue; }
+      if (ch === "\t") { out += "\\t"; continue; }
+      out += ch;
+    } else { if (ch === '"') inString = true; out += ch; }
+  }
+  return out;
+}
+
 function parseToolCall(text: string): ToolCall | null {
   const cleaned = text.trim().replace(/^\x60{3}(?:json)?\s*/i, "").replace(/\s*\x60{3}$/i, "");
-  const start = cleaned.indexOf("{");
+  const marker = cleaned.search(/\{\s*"tool"\s*:/);
+  const start = marker >= 0 ? marker : cleaned.indexOf("{");
   const end = cleaned.lastIndexOf("}");
   if (start < 0 || end <= start) return null;
-  try {
-    const parsed = JSON.parse(cleaned.slice(start, end + 1)) as Record<string, unknown>;
-    if (
-      typeof parsed.tool !== "string" ||
-      !parsed.arguments ||
-      typeof parsed.arguments !== "object" ||
-      Array.isArray(parsed.arguments)
-    ) return null;
-    return { tool: parsed.tool, arguments: parsed.arguments as Record<string, unknown> };
-  } catch {
-    return null;
+  const slice = cleaned.slice(start, end + 1);
+  for (const candidate of [slice, repairJsonStrings(slice)]) {
+    try {
+      const parsed = JSON.parse(candidate) as Record<string, unknown>;
+      if (typeof parsed.tool !== "string" || !parsed.arguments || typeof parsed.arguments !== "object" || Array.isArray(parsed.arguments)) return null;
+      return { tool: parsed.tool, arguments: parsed.arguments as Record<string, unknown> };
+    } catch { /* try the repaired form */ }
   }
+  return null;
+}
+
+/** The model started a tool call but the JSON is broken or was cut off. */
+function looksLikeBrokenToolCall(text: string): boolean {
+  return /\{\s*"tool"\s*:/.test(text) && !parseToolCall(text);
 }
 
 async function executeGitHubRead(
@@ -710,6 +730,12 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
     let nudged = false;
     for (;;) {
     while (toolCalls < maxToolCalls) {
+      for (let repair = 0; repair < 2 && looksLikeBrokenToolCall(result.text); repair++) {
+        result = await callBrainResilient(brain, [
+          system, ...toolHistory,
+          "Your previous tool call was NOT valid JSON (or was cut off). Re-send exactly ONE tool call as a single valid JSON object and nothing else: no prose, no markdown fences, every newline inside strings written as \\n and every double quote inside strings escaped. Keep file contents compact so the JSON is complete."
+        ].join("\n\n"), prompt.trim(), 16384);
+      }
       const requested = parseToolCall(result.text);
       if (!requested) break;
 
@@ -779,7 +805,17 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       } catch (toolError) {
         const toolErrorCode = toolError instanceof Error ? toolError.message.split(":")[0] : "unknown_tool_error";
         await recordToolRun(env, userId, agent.id, requested.tool, "failed", requested.arguments, toolStartedAt, undefined, toolErrorCode);
-        throw toolError;
+        const rawMessage = toolError instanceof Error ? toolError.message : "";
+        if (!/^(github_provider_error_(404|409|422)|invalid_github_arguments|invalid_specialist_request|specialist_unavailable)/.test(rawMessage)) throw toolError;
+        // Recoverable: hand the failure back to the model so it can fix the arguments itself.
+        toolResult = { error: toolErrorCode, hint: "The tool call failed. Fix the arguments (exact owner/repo, valid paths) or choose another approach. Do not claim success." };
+        if (requested.tool.startsWith("github_")) {
+          try {
+            const repos = await executeGitHubRead(env, userId, { operation: "list_repositories" });
+            toolResult.yourRepositories = repos;
+            toolResult.hint = "The repository or path was not found. Use one of yourRepositories (exact full_name), or ask the user which repository they mean.";
+          } catch { /* keep the generic hint */ }
+        }
       }
 
       toolsUsed.push(requested.tool);
@@ -828,7 +864,8 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       ].join("\n\n");
       result = await callBrainResilient(brain, finalSystem, prompt.trim());
     }
-    return json({ ok: true, agent: { id: agent.id, name: agent.name }, provider: "provider" in result ? result.provider : provider, model: result.model, result: (agent.id === "chief_sayed" || agent.id === "secretary_sarah") ? stripLongCode(sanitizeUserFacing(result.text), /(كود|الكود|code|اعرض|show me|سورس|source)/i.test(extractLatestUserRequest(prompt))) : sanitizeUserFacing(result.text), toolsUsed });
+    const finalText = (agent.id === "chief_sayed" || agent.id === "secretary_sarah") ? stripLongCode(sanitizeUserFacing(result.text), /(كود|الكود|code|اعرض|show me|سورس|source)/i.test(extractLatestUserRequest(prompt))) : sanitizeUserFacing(result.text);
+    return json({ ok: true, agent: { id: agent.id, name: agent.name }, provider: "provider" in result ? result.provider : provider, model: result.model, result: finalText || "مقدرتش أكمل التنفيذ المرة دي (الرد اتقطع). ابعتلي طلبك تاني وهنفذه.", toolsUsed });
   } catch (error) {
     const message = error instanceof Error ? error.message : "unknown_error";
     if (message === "active_task_limit_reached") return json({ error: message, message: "You already have 3 active tasks. Wait for one to finish before starting another." }, 429);

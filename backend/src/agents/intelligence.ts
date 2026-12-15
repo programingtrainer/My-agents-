@@ -125,12 +125,29 @@ export function parseReflection(text: string, allowedAgentIds: ReadonlySet<strin
 
 
 /** Remove internal artefacts (UUIDs, raw tool-call JSON) from text shown to the user. */
+/** Remove tool-call JSON objects (balanced, string-aware); a truncated one is cut to the end. */
+export function stripToolJson(text: string): string {
+  let out = text;
+  for (let guard = 0; guard < 6; guard++) {
+    const m = /\{\s*"tool"\s*:/.exec(out);
+    if (!m) break;
+    let depth = 0, inStr = false, esc = false, end = -1;
+    for (let i = m.index; i < out.length; i++) {
+      const c = out[i];
+      if (inStr) { if (esc) esc = false; else if (c === "\\") esc = true; else if (c === '"') inStr = false; continue; }
+      if (c === '"') inStr = true; else if (c === "{") depth++; else if (c === "}") { depth--; if (depth === 0) { end = i; break; } }
+    }
+    out = out.slice(0, m.index) + (end < 0 ? "" : out.slice(end + 1));
+  }
+  return out;
+}
+
 export function sanitizeUserFacing(text: string): string {
   let out = text;
   // fenced blocks that are really tool calls
   out = out.replace(/```(?:json)?\s*\{[^`]*"tool"\s*:[^`]*\}\s*```/gi, "");
-  // bare tool-call JSON objects
-  out = out.replace(/\{\s*"tool"\s*:\s*"[a-z_]+"\s*,\s*"arguments"\s*:\s*\{[\s\S]*?\}\s*\}/g, "");
+  out = stripToolJson(out);
+  out = out.replace(/```(?:json)?\s*```/gi, "");
   // UUIDs and "task id" labels
   out = out.replace(/\b(?:task\s*id|taskId|رقم المهمة|معرف المهمة|معرّف المهمة)\s*[:：=]?\s*`?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`?/gi, "");
   out = out.replace(/`?\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`?/gi, "");
