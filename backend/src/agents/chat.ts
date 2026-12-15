@@ -42,9 +42,10 @@ async function generateReply(
   const runRequest = new Request(runUrl.toString(), {
     method: "POST",
     headers: { "authorization": request.headers.get("authorization") || "", "content-type": "application/json" },
-    body: JSON.stringify({ prompt: fullPrompt })
+    body: JSON.stringify({ prompt: fullPrompt, reportProgress: true })
   });
   const runResponse = await handleAgentRun(runRequest, env, runUrl.pathname);
+  await db.prepare("DELETE FROM agent_progress WHERE user_id = ? AND agent_id = ?").bind(userId, agent.id).run().catch(() => undefined);
   if (!runResponse) return json({ error: "Agent execution route is unavailable" }, 500);
   const result = await runResponse.json() as Record<string, unknown>;
   if (!runResponse.ok) return json({ ...result, userMessage }, runResponse.status);
@@ -112,6 +113,12 @@ export async function handleAgentChat(request: Request, env: Env, pathname: stri
     if (!lastUser) return json({ error: "nothing_to_regenerate" }, 404);
     await db.prepare("DELETE FROM agent_chat_messages WHERE user_id = ? AND agent_id = ? AND created_at > ?").bind(user.id, agent.id, lastUser.created_at).run();
     return generateReply(request, env, user.id, agentRef, lastUser, lastUser.content);
+  }
+
+  if (request.method === "GET" && new URL(request.url).searchParams.get("progress") === "1") {
+    const row = await db.prepare("SELECT steps FROM agent_progress WHERE user_id = ? AND agent_id = ? AND updated_at > ?")
+      .bind(user.id, agent.id, new Date(Date.now() - 4 * 60 * 1000).toISOString()).first<{ steps: string }>().catch(() => null);
+    return json({ progress: row?.steps || "" });
   }
 
   if (request.method === "GET") {

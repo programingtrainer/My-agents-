@@ -1850,6 +1850,7 @@ private fun taskStatusColor(status:String):Color=when(status){
  var draft by remember{mutableStateOf("")}
  var loading by remember{mutableStateOf(true)}
  var sending by remember{mutableStateOf(false)}
+ var progress by remember{mutableStateOf("")}
  var error by remember{mutableStateOf<String?>(null)}
  val listState= rememberLazyListState()
  var job by remember{mutableStateOf<Job?>(null)}
@@ -1875,6 +1876,14 @@ private fun taskStatusColor(status:String):Color=when(status){
   finally{loading=false}
  }
  LaunchedEffect(agent.id,token){load()}
+ // Live steps of the agent while it works ("✓ consulted X", "… reviewing").
+ LaunchedEffect(agent.id,token,sending,messages.lastOrNull()?.role){
+  if(!(sending||messages.lastOrNull()?.role=="user")){progress="";return@LaunchedEffect}
+  while(true){
+   try{progress=ApiClient.request("GET",chatPath+"?progress=1",token=token).optString("progress","")}catch(e:Exception){}
+   delay(1500L)
+  }
+ }
  // Pick up replies and task-completion notices that arrive while the screen is open (or after reopening).
  LaunchedEffect(agent.id,token){
   while(true){
@@ -2065,7 +2074,10 @@ private fun taskStatusColor(status:String):Color=when(status){
         Row(Modifier.padding(horizontal=14.dp,vertical=11.dp),verticalAlignment=Alignment.CenterVertically){
          CircularProgressIndicator(Modifier.size(15.dp),strokeWidth=2.dp,color=cyan)
          Spacer(Modifier.width(9.dp))
-         Text(s("الإيجينت بيجهز الرد...","Agent is preparing a reply..."),color=muted,style=MaterialTheme.typography.bodySmall)
+         Column{
+          if(progress.isBlank())Text(s("الإيجينت بيجهز الرد...","Agent is preparing a reply..."),color=muted,style=MaterialTheme.typography.bodySmall)
+          else progress.split("\n").forEach{line->Text(line,color=if(line.startsWith("✓"))muted else Color.White,style=MaterialTheme.typography.bodySmall)}
+         }
         }
        }
       }

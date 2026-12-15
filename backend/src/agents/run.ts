@@ -637,7 +637,34 @@ async function executeOperationsRead(env: Env, userId: string): Promise<Record<s
   };
 }
 
-export async function runAgentForUser(env: Env, userId: string, agentId: string, prompt: string, allowLeadershipOrchestration = true): Promise<Response> {
+/** Records the steps an agent is taking so the chat can show them live ("✓ done", "… current"). */
+function makeProgress(env: Env, userId: string, agentId: string) {
+  const steps: string[] = [];
+  return async (step: string) => {
+    steps.push(step);
+    const text = steps.map((item, i) => (i < steps.length - 1 ? "✓ " : "… ") + item).slice(-6).join("\n");
+    try {
+      await env.DB!.prepare("INSERT INTO agent_progress (user_id, agent_id, steps, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, agent_id) DO UPDATE SET steps = excluded.steps, updated_at = excluded.updated_at")
+        .bind(userId, agentId, text, new Date().toISOString()).run();
+    } catch { /* progress is best-effort */ }
+  };
+}
+
+function progressLabel(tool: string, args: Record<string, unknown>): string {
+  if (tool === "ask_specialist") {
+    const list = Array.isArray(args.consults) ? args.consults as Array<Record<string, unknown>> : [args];
+    const names = list.map((c) => getAgent(String(c?.agentId ?? ""))?.name).filter(Boolean);
+    return names.length ? "بيستشير الوكلاء: " + names.join("، ") : "بيستشير الوكلاء المتخصصين";
+  }
+  if (tool === "github_read") return "بيقرا من GitHub";
+  if (tool === "github_propose_changes") return "بيجهز طلب الموافقة على الرفع";
+  if (tool === "web_search") return "بيدور على الإنترنت";
+  if (tool === "task_create") return "بيبدأ مهمة في الخلفية";
+  if (tool === "task_status" || tool === "operations_read") return "بيراجع حالة المهام";
+  return "بينفذ خطوة";
+}
+
+export async function runAgentForUser(env: Env, userId: string, agentId: string, prompt: string, allowLeadershipOrchestration = true, reportProgress = false): Promise<Response> {
   if (!env.DB || !env.USER_KEYS_ENCRYPTION_KEY) return json({ error: "Secure AI execution is not configured on the server" }, 503);
   configureModels(env);
   const agent = getAgent(agentId);
@@ -719,6 +746,8 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       });
     }
 
+    const progress = reportProgress ? makeProgress(env, userId, agent.id) : async (_step: string) => {};
+    await progress("بيفهم طلبك ويفكر");
     let result = await callBrainResilient(brain, system, prompt.trim());
     const toolsUsed: string[] = [];
     const toolHistory: string[] = [];
@@ -751,6 +780,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       }
       executedCalls.add(callSignature);
       toolCalls++;
+      await progress(progressLabel(requested.tool, requested.arguments));
 
       const orchestrationTool = ["task_create", "task_status", "message_agent", "ask_specialist"].includes(requested.tool);
       if ((!allowLeadershipOrchestration && orchestrationTool) || !agent.allowedTools.includes(requested.tool) || !["web_search", "github_read", "github_propose_changes", "discord_propose_message", "telegram_propose_message", "slack_propose_message", "operations_read", "task_create", "task_status", "message_agent", "ask_specialist"].includes(requested.tool)) {
@@ -806,10 +836,13 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
         const toolErrorCode = toolError instanceof Error ? toolError.message.split(":")[0] : "unknown_tool_error";
         await recordToolRun(env, userId, agent.id, requested.tool, "failed", requested.arguments, toolStartedAt, undefined, toolErrorCode);
         const rawMessage = toolError instanceof Error ? toolError.message : "";
-        if (!/^(github_provider_error_(404|409|422)|invalid_github_arguments|invalid_specialist_request|specialist_unavailable)/.test(rawMessage)) throw toolError;
+        if (!/^(github_provider_error_(404|409|422)|invalid_github_arguments|invalid_github_repository|invalid_approval_|approval_requires_|approval_files_exceed|invalid_specialist_request|specialist_unavailable)/.test(rawMessage)) throw toolError;
         // Recoverable: hand the failure back to the model so it can fix the arguments itself.
         toolResult = { error: toolErrorCode, hint: "The tool call failed. Fix the arguments (exact owner/repo, valid paths) or choose another approach. Do not claim success." };
-        if (requested.tool.startsWith("github_")) {
+        if (/^(invalid_approval_|approval_requires_|approval_files_exceed)/.test(rawMessage)) {
+          toolResult.hint = "One proposal accepts 1-10 files and at most 100KB in total. For bigger work, split it into several github_propose_changes calls (stage by stage, each a complete working increment), and tell the user plainly which stages are proposed and which remain.";
+        }
+        if (requested.tool.startsWith("github_") && !/^(invalid_approval_|approval_requires_|approval_files_exceed)/.test(rawMessage)) {
           try {
             const repos = await executeGitHubRead(env, userId, { operation: "list_repositories" });
             toolResult.yourRepositories = repos;
@@ -830,6 +863,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
         ...toolHistory,
         "Use the available tool results as evidence. If more information is essential, request one permitted tool call using the required JSON format. Otherwise answer the original user task."
       ].join("\n\n");
+      await progress("بيراجع النتايج ويجهز الرد");
       result = await callBrainResilient(brain, followUpSystem, prompt.trim());
     }
 
@@ -843,6 +877,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       const skippedDelegation = substantive && !toolsUsed.includes("ask_specialist") && !toolsUsed.includes("task_create");
       if (promises || claimsPr || skippedDelegation) {
         nudged = true;
+        await progress("بيراجع شغله قبل ما يرد");
         result = await callBrainResilient(brain, [
           system, ...toolHistory,
           "Your previous draft " + (claimsPr ? "claimed an upload/pull request that no tool performed" : skippedDelegation && !promises ? "did the work alone without consulting any specialist" : "promised to do something later instead of doing it") + ".",
@@ -941,5 +976,5 @@ export async function handleAgentRun(request: Request, env: Env, pathname: strin
   if (typeof body.prompt !== "string" || !body.prompt.trim() || body.prompt.length > 12000) {
     return json({ error: "Enter a task between 1 and 12000 characters" }, 400);
   }
-  return runAgentForUser(env, user.id, match[1], body.prompt.trim(), body.allowLeadershipOrchestration !== false);
+  return runAgentForUser(env, user.id, match[1], body.prompt.trim(), body.allowLeadershipOrchestration !== false, body.reportProgress === true);
 }
