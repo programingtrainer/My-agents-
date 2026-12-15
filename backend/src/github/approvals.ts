@@ -82,8 +82,10 @@ export async function createGitHubApproval(
     repository,
     summary,
     fileCount: files.length,
+    totalKB: Math.round(totalBytes / 102.4) / 10,
+    filePaths: files.map((f) => f.path),
     expiresAt,
-    note: "No repository change has been made. The user must approve this proposal first."
+    note: "No repository change has been made. The user must approve this proposal first. Report the exact file count and what is still missing."
   };
 }
 
