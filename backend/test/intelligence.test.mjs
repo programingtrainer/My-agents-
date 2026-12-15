@@ -68,3 +68,10 @@ test("stripLongCode hides long files but keeps short snippets", () => {
   assert.ok(stripLongCode(long, true).includes("line5"));
   assert.ok(stripLongCode("```js\nlet a=1\n```", false).includes("let a=1"));
 });
+
+import { stripToolJson } from "../src/agents/intelligence.ts";
+test("stripToolJson removes nested and truncated tool calls", () => {
+  const nested = 'تمام {"tool":"github_propose_changes","arguments":{"files":[{"path":"a.html","content":"<div>{x}</div>"}]}} خلصت';
+  assert.equal(stripToolJson(nested).replace(/\s+/g, " ").trim(), "تمام خلصت");
+  assert.equal(stripToolJson('رد {"tool":"x","arguments":{"a":"unfinished').trim(), "رد");
+});
