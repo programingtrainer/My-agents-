@@ -85,6 +85,7 @@ export async function createGitHubApproval(
     files = validateFiles(prepared);
     const owner = repoParts[0] as string;
     const repoName = repoParts[1] as string;
+    if (!env.USER_KEYS_ENCRYPTION_KEY) throw new Error("tool_storage_unavailable");
     const token = await decryptProviderKey(githubCredential.encrypted_key, githubCredential.iv, userId, "github", env.USER_KEYS_ENCRYPTION_KEY);
     for (const file of files) {
       const existing = await fetchExistingFile(token, owner, repoName, file.path);
