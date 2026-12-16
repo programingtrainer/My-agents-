@@ -83,7 +83,8 @@ export async function createGitHubApproval(
       return entry;
     });
     files = validateFiles(prepared);
-    const [owner, repoName] = repoParts;
+    const owner = repoParts[0] as string;
+    const repoName = repoParts[1] as string;
     const token = await decryptProviderKey(githubCredential.encrypted_key, githubCredential.iv, userId, "github", env.USER_KEYS_ENCRYPTION_KEY);
     for (const file of files) {
       const existing = await fetchExistingFile(token, owner, repoName, file.path);
