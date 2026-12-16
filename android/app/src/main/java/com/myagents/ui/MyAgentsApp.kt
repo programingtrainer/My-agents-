@@ -75,7 +75,7 @@ import org.json.JSONArray
 // Survives leaving a chat screen: a message sent and then "closed" still gets its reply.
 private val chatScope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
 
-private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, SAYED, SARAH, INTEGRATIONS, ROUTER, GITHUB_REPO, APPROVALS, TASKS, OPERATIONS, GROUPS, GROUP_CHAT, MEMORY, AGENTS, CHAT, MORE }
+private enum class AppScreen { LOGIN, PASSCODE, DASHBOARD, SAYED, SARAH, INTEGRATIONS, ROUTER, GITHUB_REPO, APPROVALS, TASKS, OPERATIONS, GROUPS, GROUP_CHAT, MEMORY, AGENTS, ARCHIVE, CHAT, MORE }
 private data class Agent(val id:String,val name:String,val group:String,val center:String,val approval:Boolean)
 private data class AgentGroup(val id:String,val agentCount:Int,val agents:List<Pair<String,String>>)
 private data class ApprovalFile(val path:String,val content:String)
@@ -197,7 +197,7 @@ fun MyAgentsApp(){
   if(trackedScreen!=screen){previousScreen=trackedScreen;trackedScreen=screen}
  }
  val hubScreens=setOf(AppScreen.DASHBOARD,AppScreen.MORE,AppScreen.SAYED,AppScreen.SARAH,AppScreen.TASKS,AppScreen.AGENTS,AppScreen.APPROVALS)
- val secondaryScreens=setOf(AppScreen.OPERATIONS,AppScreen.MEMORY,AppScreen.GROUPS,AppScreen.INTEGRATIONS,AppScreen.ROUTER,AppScreen.GITHUB_REPO)
+ val secondaryScreens=setOf(AppScreen.OPERATIONS,AppScreen.MEMORY,AppScreen.GROUPS,AppScreen.INTEGRATIONS,AppScreen.ROUTER,AppScreen.GITHUB_REPO,AppScreen.ARCHIVE)
  val backFromSecondary=if(previousScreen in hubScreens)previousScreen else AppScreen.DASHBOARD
  BackHandler(enabled=screen!=AppScreen.LOGIN&&screen!=AppScreen.DASHBOARD){
   screen=when(screen){
@@ -266,11 +266,11 @@ fun MyAgentsApp(){
       )
       AppScreen.SAYED -> agents.find{it.id=="chief_sayed"}?.let{agent->
        LeadershipWorkspace(agent,true,token.orEmpty(),{screen=AppScreen.DASHBOARD},{selectedAgent=agent;chatReturnScreen=screen;screen=AppScreen.CHAT},
-        {screen=AppScreen.TASKS},{screen=AppScreen.OPERATIONS},{screen=AppScreen.APPROVALS},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.ROUTER},{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.GROUPS},{screen=AppScreen.MEMORY},{screen=AppScreen.AGENTS})
+        {screen=AppScreen.TASKS},{screen=AppScreen.OPERATIONS},{screen=AppScreen.APPROVALS},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.ROUTER},{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.GROUPS},{screen=AppScreen.MEMORY},{screen=AppScreen.AGENTS},{screen=AppScreen.ARCHIVE})
       }?:run{screen=AppScreen.DASHBOARD}
       AppScreen.SARAH -> agents.find{it.id=="secretary_sarah"}?.let{agent->
        LeadershipWorkspace(agent,false,token.orEmpty(),{screen=AppScreen.DASHBOARD},{selectedAgent=agent;chatReturnScreen=screen;screen=AppScreen.CHAT},
-        {screen=AppScreen.TASKS},{screen=AppScreen.OPERATIONS},{screen=AppScreen.APPROVALS},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.ROUTER},{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.GROUPS},{screen=AppScreen.MEMORY},{screen=AppScreen.AGENTS})
+        {screen=AppScreen.TASKS},{screen=AppScreen.OPERATIONS},{screen=AppScreen.APPROVALS},{screen=AppScreen.GITHUB_REPO},{screen=AppScreen.ROUTER},{screen=AppScreen.INTEGRATIONS},{screen=AppScreen.GROUPS},{screen=AppScreen.MEMORY},{screen=AppScreen.AGENTS},{screen=AppScreen.ARCHIVE})
       }?:run{screen=AppScreen.DASHBOARD}
       AppScreen.INTEGRATIONS -> Integrations(token.orEmpty()){screen=backFromSecondary}
       AppScreen.ROUTER -> Router(token.orEmpty(),null){screen=backFromSecondary}
@@ -281,6 +281,7 @@ fun MyAgentsApp(){
       AppScreen.GROUPS -> AgentGroupDirectory(token.orEmpty(),{screen=backFromSecondary}){selectedGroup=it;screen=AppScreen.GROUP_CHAT}
       AppScreen.GROUP_CHAT -> selectedGroup?.let{AgentGroupChat(it,token.orEmpty()){screen=AppScreen.GROUPS}}?:run{screen=AppScreen.GROUPS}
       AppScreen.MEMORY -> AgentMemoryScreen(token.orEmpty(),agents){screen=backFromSecondary}
+      AppScreen.ARCHIVE -> AgentArchive(token.orEmpty()){screen=AppScreen.DASHBOARD}
       AppScreen.AGENTS -> AgentDirectory(agents,{screen=AppScreen.DASHBOARD}){selectedAgent=it;chatReturnScreen=AppScreen.AGENTS;screen=AppScreen.CHAT}
       AppScreen.CHAT -> selectedAgent?.let{AgentChat(it,token.orEmpty()){screen=chatReturnScreen}}?:run{screen=chatReturnScreen}
       AppScreen.MORE -> MoreScreen(
@@ -308,6 +309,7 @@ fun MyAgentsApp(){
  var loading by remember{mutableStateOf(true)}
  var busyId by remember{mutableStateOf<String?>(null)}
  var note by remember{mutableStateOf<String?>(null)}
+ var confirmClearApprovals by remember{mutableStateOf(false)}
  suspend fun refresh(){
   loading=true
   try{
@@ -356,6 +358,14 @@ fun MyAgentsApp(){
  }}
  Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
   PageHeader(s("موافقات إجراءات الوكلاء","AGENT ACTION APPROVALS"),back)
+  if(approvals.any{it.status!="pending"})OutlinedButton({confirmClearApprovals=true},Modifier.fillMaxWidth(),shape=RoundedCornerShape(13.dp),colors=ButtonDefaults.outlinedButtonColors(contentColor=Color(0xFFFF8A80))){Text(s("حذف سجل الموافقات","CLEAR APPROVAL HISTORY"),fontWeight=FontWeight.Bold)}
+  if(confirmClearApprovals)AlertDialog(
+   onDismissRequest={confirmClearApprovals=false},
+   title={Text(s("حذف سجل الموافقات؟","Clear approval history?"))},
+   text={Text(s("هتتمسح الطلبات المنفذة والمرفوضة والفاشلة والمنتهية. الطلبات اللي لسه مستنية قرارك هتفضل.","Executed, rejected, failed and expired requests are removed. Pending requests are kept."))},
+   confirmButton={TextButton({confirmClearApprovals=false;scope.launch{try{ApiClient.request("DELETE","/v1/approvals",null,token);note=s("تم حذف السجل.","History cleared.")}catch(e:Exception){note=e.message};refresh()}}){Text(s("حذف","Delete"),color=Color(0xFFFF8A80))}},
+   dismissButton={TextButton({confirmClearApprovals=false}){Text(s("إلغاء","Cancel"))}}
+  )
   Text(s("لا ينفذ الوكلاء أي إجراء خارجي دون موافقتك. تعديلات GitHub تُرفع على فرع مستقل ولا تُدمج إلى main. رسائل Discord وTelegram وSlack لا تُرسل إلا بعد مراجعة النص والوجهة والموافقة.","Agents cannot perform external actions without your approval. GitHub changes go to a separate branch and are never merged into main. Discord, Telegram, and Slack messages are sent only after you review the exact text and destination and approve."),color=muted,style=MaterialTheme.typography.bodySmall)
   if(note!=null)Surface(color=Color(0xFF172B3D),shape=RoundedCornerShape(12.dp),modifier=Modifier.fillMaxWidth()){
    Text(note!!,Modifier.padding(11.dp),color=cyan,style=MaterialTheme.typography.bodySmall)
@@ -742,7 +752,8 @@ private fun taskStatusColor(status:String):Color=when(status){
  integrations:()->Unit,
  groups:()->Unit,
  memory:()->Unit,
- directory:()->Unit
+ directory:()->Unit,
+ archive:()->Unit={}
 ){
  val accent=if(isSayed)cyan else Color(0xFFB69CFF)
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -766,6 +777,7 @@ private fun taskStatusColor(status:String):Color=when(status){
   ActionTile(s("محادثات المجموعات","AGENT GROUPS"),s("التواصل مع الفرق المتخصصة","Talk to specialist teams"),Modifier.fillMaxWidth(),groups)
   ActionTile(s("ذاكرة الوكلاء","AGENT MEMORY"),s("إدارة المعلومات والدروس المحفوظة","Manage saved context and lessons"),Modifier.fillMaxWidth(),memory)
   ActionTile(s("دليل الوكلاء","AGENT DIRECTORY"),s("الوصول إلى جميع الوكلاء المتخصصين","Access all specialist agents"),Modifier.fillMaxWidth(),directory)
+  ActionTile(s("الأرشيف","AGENT ARCHIVE"),s("ملف كل وكيل ورتبته ومجموعته وقائد كل مجموعة","Every agent's file, rank and group"),Modifier.fillMaxWidth(),archive)
  }
 }
 
@@ -1779,7 +1791,7 @@ private fun taskStatusColor(status:String):Color=when(status){
 @Composable private fun AgentDirectory(agents:List<Agent>,back:()->Unit,open:(Agent)->Unit){
  var q by remember{mutableStateOf("")}
  val filtered=agents.filter{it.name.contains(q,true)||it.group.contains(q,true)||it.id.contains(q,true)}
- Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp)){
+ Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
   PageHeader(s("دليل الوكلاء","AGENT DIRECTORY"),back)
   Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF10243A)),shape=RoundedCornerShape(20.dp)){
    Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){
@@ -1803,8 +1815,8 @@ private fun taskStatusColor(status:String):Color=when(status){
     Text(s("لا توجد نتائج مطابقة لبحثك.","No agents match your search."),Modifier.padding(18.dp),color=muted)
    }
   }else{
-   LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=8.dp)){
-    items(filtered,key={it.id}){agent->
+   Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+    filtered.forEach{agent->
      Card(Modifier.fillMaxWidth().clickable{open(agent)},colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(17.dp),elevation=CardDefaults.cardElevation(defaultElevation=2.dp)){
       Row(Modifier.fillMaxWidth().padding(horizontal=13.dp,vertical=12.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
        Surface(color=Color(0xFF17344C),shape=RoundedCornerShape(13.dp)){
@@ -2434,5 +2446,79 @@ private fun buildOperationsPdf(content:String):PdfDocument{
    }
   }
   Text(title,Modifier.weight(1f),color=Ds.text,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold,maxLines=2)
+ }
+}
+
+
+@Composable private fun AgentArchive(token:String,back:()->Unit){
+ var groups by remember{mutableStateOf<List<JSONObject>>(emptyList())}
+ var total by remember{mutableStateOf(0)}
+ var loading by remember{mutableStateOf(true)}
+ var error by remember{mutableStateOf<String?>(null)}
+ var expanded by remember{mutableStateOf(setOf("leadership"))}
+ var selected by remember{mutableStateOf<JSONObject?>(null)}
+ LaunchedEffect(token){
+  try{
+   val r=ApiClient.request("GET","/v1/agents/archive",token=token)
+   total=r.optInt("total");val a=r.optJSONArray("groups")
+   groups=(0 until (a?.length()?:0)).mapNotNull{a?.optJSONObject(it)}
+  }catch(e:Exception){error=e.message?:s("تعذر تحميل الأرشيف","Could not load archive")}
+  loading=false
+ }
+ Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  PageHeader(s("أرشيف الوكلاء","AGENT ARCHIVE"),back)
+  Card(colors=CardDefaults.cardColors(containerColor=Color(0xFF10243A)),shape=RoundedCornerShape(20.dp)){
+   Column(Modifier.fillMaxWidth().padding(16.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
+    Text(s("ملفات الوكلاء","AGENT FILES"),color=cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+    Text(s("$total وكيل في ${groups.size} مجموعة","$total agents in ${groups.size} groups"),color=Color.White,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
+    Text(s("لكل مجموعة قائد ونواب وأعضاء. اضغط على أي وكيل لفتح ملفه.","Each group has a leader, deputies and members. Tap an agent to open the file."),color=muted,style=MaterialTheme.typography.bodySmall)
+   }
+  }
+  if(loading)Box(Modifier.fillMaxWidth().padding(24.dp),contentAlignment=Alignment.Center){CircularProgressIndicator(color=cyan)}
+  error?.let{Text(it,color=Color(0xFFFF8A80))}
+  groups.forEach{g->
+   val gid=g.optString("id");val open=gid in expanded
+   val members=g.optJSONArray("members");val count=members?.length()?:0
+   Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=panel),shape=RoundedCornerShape(17.dp)){
+    Column(Modifier.fillMaxWidth().padding(13.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+     Row(Modifier.fillMaxWidth().clickable{expanded=if(open)expanded-gid else expanded+gid},horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+      Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+       Text(g.optString("label")+" ($count)",color=Color.White,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.titleSmall)
+       Text(g.optString("mission"),color=muted,style=MaterialTheme.typography.bodySmall)
+      }
+      Text(if(open)"⌃" else "⌄",color=cyan,style=MaterialTheme.typography.titleLarge)
+     }
+     if(open)(0 until count).mapNotNull{members?.optJSONObject(it)}.forEach{m->
+      val isLeader=m.optString("rank").contains("قائد")
+      Surface(color=if(isLeader)Color(0xFF17344C) else Color(0xFF0F1A2B),shape=RoundedCornerShape(13.dp),modifier=Modifier.fillMaxWidth().clickable{selected=m}){
+       Row(Modifier.fillMaxWidth().padding(11.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+         Text(m.optString("nameAr")+" — "+m.optString("title"),color=Color.White,fontWeight=FontWeight.Bold,style=MaterialTheme.typography.bodyMedium)
+         Text(m.optString("duty"),color=muted,style=MaterialTheme.typography.bodySmall)
+        }
+        Text(m.optString("rank"),color=if(isLeader)Color(0xFFFFC46B) else cyan,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold)
+       }
+      }
+     }
+    }
+   }
+  }
+  Spacer(Modifier.height(12.dp))
+ }
+ selected?.let{m->
+  val tools=m.optJSONArray("tools");val toolList=(0 until (tools?.length()?:0)).map{tools!!.optString(it)}
+  AlertDialog(
+   onDismissRequest={selected=null},
+   title={Text(m.optString("nameAr")+" — "+m.optString("title"))},
+   text={Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+    Text(s("الرتبة: ","Rank: ")+m.optString("rank"))
+    Text(s("المعرّف: ","ID: ")+m.optString("id"))
+    Text(s("الاسم التقني: ","Technical name: ")+m.optString("name"))
+    Text(s("المهمة: ","Duty: ")+m.optString("duty"))
+    Text(s("الأدوات: ","Tools: ")+(if(toolList.isEmpty())s("بدون أدوات خارجية","none") else toolList.joinToString("، ")))
+    Text(if(m.optBoolean("requiresApproval"))s("يحتاج موافقتك قبل أي إجراء خارجي","Needs your approval for external actions") else s("لا يحتاج موافقة","No approval needed"))
+   }},
+   confirmButton={TextButton({selected=null}){Text(s("إغلاق","Close"))}}
+  )
  }
 }

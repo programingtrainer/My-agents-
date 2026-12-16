@@ -42,7 +42,7 @@ export async function createGitHubApproval(
   const repository = typeof args.repo === "string" ? args.repo.trim() : "";
   const repoParts = repository.split("/");
   if (repoParts.length !== 2 || repoParts.some((part) =>
-    !/^[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,98}[A-Za-z0-9])?$/.test(part) || part === "." || part === ".."
+    !/^[A-Za-z0-9_.-]{1,100}$/.test(part) || part === "." || part === ".." || part.toLowerCase().endsWith(".git")
   )) {
     throw new Error("invalid_github_repository");
   }
@@ -323,6 +323,12 @@ export async function handleGitHubApprovals(
   if (!env.DB) return json({ error: "Approval storage is not configured" }, 503);
   const user = await requireUser(request, env);
   if (!user) return json({ error: "Authentication required" }, 401);
+
+  if (pathname === "/v1/approvals" && request.method === "DELETE") {
+    // Clear the history; anything still waiting for a decision or executing is kept.
+    const cleared = await env.DB.prepare("DELETE FROM agent_action_approvals WHERE user_id = ? AND status NOT IN ('pending','executing')").bind(user.id).run();
+    return json({ ok: true, deleted: cleared.meta?.changes ?? 0 });
+  }
 
   if (pathname === "/v1/approvals" && request.method === "GET") {
     const now = new Date().toISOString();
