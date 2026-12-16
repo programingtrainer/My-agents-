@@ -12,7 +12,7 @@ type MessageRow = { id: string; role: "user" | "assistant"; content: string; pro
 type AgentRef = { id: string; name: string };
 
 async function generateReply(
-  request: Request, env: Env, userId: string, agent: AgentRef, userMessage: MessageRow, promptText: string
+  request: Request, env: Env, userId: string, agent: AgentRef, userMessage: MessageRow, promptText: string, images: unknown[] = []
 ): Promise<Response> {
   const db = env.DB!;
   // History = the messages that came before this user message (so edits/regenerations stay consistent).
@@ -42,7 +42,7 @@ async function generateReply(
   const runRequest = new Request(runUrl.toString(), {
     method: "POST",
     headers: { "authorization": request.headers.get("authorization") || "", "content-type": "application/json" },
-    body: JSON.stringify({ prompt: fullPrompt, reportProgress: true })
+    body: JSON.stringify({ prompt: fullPrompt, reportProgress: true, images })
   });
   const runResponse = await handleAgentRun(runRequest, env, runUrl.pathname);
   await db.prepare("DELETE FROM agent_progress WHERE user_id = ? AND agent_id = ?").bind(userId, agent.id).run().catch(() => undefined);
@@ -152,5 +152,5 @@ export async function handleAgentChat(request: Request, env: Env, pathname: stri
   await db.prepare(
     "INSERT INTO agent_chat_messages (id, user_id, agent_id, role, content, provider, model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
   ).bind(userMessage.id, user.id, agent.id, userMessage.role, userMessage.content, null, null, userMessage.created_at).run();
-  return generateReply(request, env, user.id, agentRef, userMessage, promptText);
+  return generateReply(request, env, user.id, agentRef, userMessage, promptText, Array.isArray(body.images) ? body.images.slice(0, 3) : []);
 }
