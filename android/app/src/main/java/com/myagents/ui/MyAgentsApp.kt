@@ -1187,6 +1187,9 @@ private fun taskStatusColor(status:String):Color=when(status){
  var draft by remember(group.id){mutableStateOf("")}
  var loading by remember{mutableStateOf(true)}
  var sending by remember{mutableStateOf(false)}
+ var awaitingTeam by remember(group.id){mutableStateOf(false)}
+ val teamBusy=sending||awaitingTeam
+ LaunchedEffect(messages.lastOrNull()?.role){if(messages.lastOrNull()?.role=="assistant")awaitingTeam=false}
  var error by remember{mutableStateOf<String?>(null)}
  var job by remember{mutableStateOf<Job?>(null)}
  var confirmClear by remember{mutableStateOf(false)}
@@ -1209,7 +1212,7 @@ private fun taskStatusColor(status:String):Color=when(status){
  LaunchedEffect(group.id,token){load()}
  // The team answers step by step on the server; show each reply as it lands.
  LaunchedEffect(group.id,token){
-  while(true){ delay(if(sending) 3000L else 10000L); load(quiet=true) }
+  while(true){ delay(if(sending||awaitingTeam) 3000L else 10000L); load(quiet=true) }
  }
  LaunchedEffect(messages.size,sending){if(messages.isNotEmpty())listState.animateScrollToItem(messages.lastIndex)}
  fun copyText(text:String){
@@ -1220,7 +1223,7 @@ private fun taskStatusColor(status:String):Color=when(status){
  fun launchTurn(block:suspend()->Unit){
   job=chatScope.launch{
    sending=true;error=null
-   try{ block();load() }
+   try{ block();load();awaitingTeam=messages.lastOrNull()?.role!="assistant" }
    catch(e:CancellationException){ throw e }
    catch(e:Exception){ error=e.message?:s("تعذر تنفيذ العملية","The operation failed");load(quiet=true) }
    finally{ sending=false }
@@ -1255,6 +1258,7 @@ private fun taskStatusColor(status:String):Color=when(status){
     val (prompt,displayPrompt)=buildInlineAttachmentPrompt(context,displayText,selectedAttachments)
     ApiClient.request("POST","/v1/groups/"+group.id+"/chat",JSONObject().put("prompt",prompt).put("displayPrompt",displayPrompt),token)
     load()
+    awaitingTeam=messages.lastOrNull()?.role!="assistant"
    }catch(e:CancellationException){throw e
    }catch(e:Exception){error=e.message?:s("تعذر إرسال الرسالة","Could not send message");load(quiet=true)}
    finally{sending=false}
@@ -1316,7 +1320,7 @@ private fun taskStatusColor(status:String):Color=when(status){
       onEdit={editingId=message.id;draft=message.content.substringBefore("\n[Attached text files:");attachments=emptyList()},
       onDelete={deleteTarget=message},onRegenerate={regenerate()})
     }
-    if(sending)item{
+    if(teamBusy)item{
      Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Start){
       Surface(color=panel2,shape=RoundedCornerShape(15.dp)){
        Row(Modifier.padding(horizontal=14.dp,vertical=11.dp),verticalAlignment=Alignment.CenterVertically){
@@ -1345,8 +1349,8 @@ private fun taskStatusColor(status:String):Color=when(status){
     OutlinedTextField(draft,{draft=it},Modifier.fillMaxWidth(),placeholder={Text(s("اكتب رسالة للفريق...","Message the team..."))},maxLines=4,singleLine=false,keyboardOptions=KeyboardOptions(imeAction=ImeAction.Send),keyboardActions=KeyboardActions(onSend={send()}),shape=RoundedCornerShape(14.dp))
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
      TextButton({attachmentPicker.launch(arrayOf("*/*"))},enabled=!sending){Text("+ "+s("إضافة ملف","ADD FILE"),color=cyan)}
-     if(sending){
-      Button({job?.cancel();job=null;sending=false;scope.launch{load(quiet=true)}},colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFB3261E)),shape=RoundedCornerShape(12.dp)){
+     if(teamBusy){
+      Button({job?.cancel();job=null;sending=false;awaitingTeam=false;scope.launch{load(quiet=true)}},colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFB3261E)),shape=RoundedCornerShape(12.dp)){
        Box(Modifier.size(11.dp).background(Color.White,RoundedCornerShape(2.dp)))
        Spacer(Modifier.width(8.dp))
        Text(s("إيقاف","STOP"),fontWeight=FontWeight.Bold)

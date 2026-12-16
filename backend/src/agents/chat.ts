@@ -37,7 +37,7 @@ async function buildFullPrompt(db: D1Database, userId: string, agentId: string, 
   return fullPrompt;
 }
 
-export type ChatReplyParams = { userId: string; agentId: string; userMessageId: string; promptText: string; images: unknown[] };
+export type ChatReplyParams = { userId: string; agentId: string; userMessageId: string; promptText: string; images: unknown[]; groupId?: string };
 
 /** Runs the agent for a stored user message and stores the answer (or a readable failure) as the reply. */
 export async function generateAndStoreReply(env: Env, p: ChatReplyParams): Promise<void> {
