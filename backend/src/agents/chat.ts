@@ -1,7 +1,7 @@
 import type { Env } from "../index";
 import { requireUser } from "../auth/routes";
 import { getAgent } from "./registry";
-import { handleAgentRun } from "./run";
+import { handleAgentRun, runAgentForUser, parseImages } from "./run";
 
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
@@ -11,14 +11,11 @@ type MessageRow = { id: string; role: "user" | "assistant"; content: string; pro
 
 type AgentRef = { id: string; name: string };
 
-async function generateReply(
-  request: Request, env: Env, userId: string, agent: AgentRef, userMessage: MessageRow, promptText: string, images: unknown[] = []
-): Promise<Response> {
-  const db = env.DB!;
+async function buildFullPrompt(db: D1Database, userId: string, agentId: string, userMessage: MessageRow, promptText: string): Promise<string> {
   // History = the messages that came before this user message (so edits/regenerations stay consistent).
   const history = await db.prepare(
     "SELECT role, content FROM agent_chat_messages WHERE user_id = ? AND agent_id = ? AND created_at < ? ORDER BY created_at DESC LIMIT 12"
-  ).bind(userId, agent.id, userMessage.created_at).all<{ role: string; content: string }>();
+  ).bind(userId, agentId, userMessage.created_at).all<{ role: string; content: string }>();
 
   // Keep the combined prompt below the run endpoint's 12k character limit.
   let historyBudget = Math.max(0, 10800 - promptText.length);
@@ -36,6 +33,44 @@ async function generateReply(
   const fullPrompt = transcript
     ? "Conversation history (oldest first):\n" + transcript + "\n\nNew user message:\n" + promptText
     : promptText;
+
+  return fullPrompt;
+}
+
+export type ChatReplyParams = { userId: string; agentId: string; userMessageId: string; promptText: string; images: unknown[] };
+
+/** Runs the agent for a stored user message and stores the answer (or a readable failure) as the reply. */
+export async function generateAndStoreReply(env: Env, p: ChatReplyParams): Promise<void> {
+  const db = env.DB!;
+  const userRow = await db.prepare("SELECT id, role, content, provider, model, created_at FROM agent_chat_messages WHERE id = ? AND user_id = ? AND agent_id = ?")
+    .bind(p.userMessageId, p.userId, p.agentId).first<MessageRow>();
+  if (!userRow) return; // deleted or edited away meanwhile
+  const store = async (content: string, provider: string | null, model: string | null) => {
+    await db.prepare("INSERT INTO agent_chat_messages (id, user_id, agent_id, role, content, provider, model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(crypto.randomUUID(), p.userId, p.agentId, "assistant", content, provider, model, new Date().toISOString()).run();
+  };
+  try {
+    const fullPrompt = await buildFullPrompt(db, p.userId, p.agentId, userRow, p.promptText);
+    const response = await runAgentForUser(env, p.userId, p.agentId, fullPrompt, true, true, parseImages(p.images));
+    const result = await response.json() as Record<string, unknown>;
+    if (!response.ok) {
+      await store("⚠️ " + String(result.message || result.error || "تعذر إكمال الرد، حاول تاني."), null, "error");
+    } else {
+      await store(typeof result.result === "string" && result.result ? result.result : "مقدرتش أكمل الرد المرة دي. ابعت طلبك تاني.",
+        typeof result.provider === "string" ? result.provider : null, typeof result.model === "string" ? result.model : null);
+    }
+  } catch (error) {
+    await store("⚠️ حصلت مشكلة أثناء تجهيز الرد (" + (error instanceof Error ? error.message.slice(0, 80) : "unknown") + "). ابعت طلبك تاني.", null, "error");
+  } finally {
+    await db.prepare("DELETE FROM agent_progress WHERE user_id = ? AND agent_id = ?").bind(p.userId, p.agentId).run().catch(() => undefined);
+  }
+}
+
+async function generateReply(
+  request: Request, env: Env, userId: string, agent: AgentRef, userMessage: MessageRow, promptText: string, images: unknown[] = []
+): Promise<Response> {
+  const db = env.DB!;
+  const fullPrompt = await buildFullPrompt(db, userId, agent.id, userMessage, promptText);
 
   const runUrl = new URL(request.url);
   runUrl.pathname = "/v1/agents/" + agent.id + "/run";
@@ -63,7 +98,7 @@ async function generateReply(
 }
 
 export async function handleAgentChat(request: Request, env: Env, pathname: string): Promise<Response | null> {
-  const match = /^\/v1\/agents\/([a-z0-9_-]+)\/chat(?:\/(regenerate)|\/messages\/([A-Za-z0-9-]{8,64}))?$/.exec(pathname);
+  const match = /^\/v1\/agents\/([a-z0-9_-]+)\/chat(?:\/(regenerate|stop)|\/messages\/([A-Za-z0-9-]{8,64}))?$/.exec(pathname);
   if (!match) return null;
   if (!env.DB) return json({ error: "Chat storage is not configured" }, 503);
   const user = await requireUser(request, env);
@@ -72,8 +107,18 @@ export async function handleAgentChat(request: Request, env: Env, pathname: stri
   if (!agent || !agent.enabled) return json({ error: "Agent is unavailable" }, 404);
   const agentRef: AgentRef = { id: agent.id, name: agent.name };
   const isRegenerate = match[2] === "regenerate";
+  const isStop = match[2] === "stop";
   const messageId = match[3];
   const db = env.DB;
+
+  if (isStop) {
+    if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+    const last = await db.prepare("SELECT id FROM agent_chat_messages WHERE user_id = ? AND agent_id = ? AND role = 'user' ORDER BY created_at DESC LIMIT 1")
+      .bind(user.id, agent.id).first<{ id: string }>();
+    if (last && env.CHAT_WORKFLOW) { try { await (await env.CHAT_WORKFLOW.get("chat-" + last.id)).terminate(); } catch { /* already finished */ } }
+    await db.prepare("DELETE FROM agent_progress WHERE user_id = ? AND agent_id = ?").bind(user.id, agent.id).run().catch(() => undefined);
+    return json({ ok: true, stopped: true });
+  }
 
   // ---- Message-level operations: edit (PATCH) and delete (DELETE) ----
   if (messageId) {
@@ -152,5 +197,15 @@ export async function handleAgentChat(request: Request, env: Env, pathname: stri
   await db.prepare(
     "INSERT INTO agent_chat_messages (id, user_id, agent_id, role, content, provider, model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
   ).bind(userMessage.id, user.id, agent.id, userMessage.role, userMessage.content, null, null, userMessage.created_at).run();
-  return generateReply(request, env, user.id, agentRef, userMessage, promptText, Array.isArray(body.images) ? body.images.slice(0, 3) : []);
+  const images = Array.isArray(body.images) ? body.images.slice(0, 3) : [];
+  // Background mode: the reply is produced by a durable workflow, so it completes even if the app is closed.
+  if (env.CHAT_WORKFLOW && body.background !== false) {
+    try {
+      await env.CHAT_WORKFLOW.create({ id: "chat-" + userMessage.id, params: { userId: user.id, agentId: agent.id, userMessageId: userMessage.id, promptText, images } });
+      return json({ ok: true, accepted: true, agent: agentRef, userMessage }, 202);
+    } catch (error) {
+      console.warn("Chat workflow could not start; answering inline", { reason: error instanceof Error ? error.message.slice(0, 100) : "unknown" });
+    }
+  }
+  return generateReply(request, env, user.id, agentRef, userMessage, promptText, images);
 }

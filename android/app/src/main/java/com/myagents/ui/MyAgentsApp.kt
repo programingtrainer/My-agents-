@@ -1879,10 +1879,14 @@ private fun taskStatusColor(status:String):Color=when(status){
  }
  chatApiToken=token
  var messages by remember(agent.id){mutableStateOf<List<ChatMessage>>(emptyList())}
+ var awaitingServer by remember(agent.id){mutableStateOf(false)}
  var draft by remember{mutableStateOf("")}
  var loading by remember{mutableStateOf(true)}
  var sending by remember{mutableStateOf(false)}
  var progress by remember{mutableStateOf("")}
+ val lastIsUser=messages.lastOrNull()?.let{it.role=="user"&&!it.failed&&!it.pending}==true
+ val waitingReply=!sending&&lastIsUser&&(awaitingServer||progress.isNotBlank())
+ LaunchedEffect(lastIsUser){if(!lastIsUser)awaitingServer=false}
  var error by remember{mutableStateOf<String?>(null)}
  val listState= rememberLazyListState()
  var job by remember{mutableStateOf<Job?>(null)}
@@ -1948,7 +1952,7 @@ private fun taskStatusColor(status:String):Color=when(status){
   job?.cancel()
   job=null
   sending=false
-  scope.launch{ load() }
+  scope.launch{ try{ApiClient.request("POST",chatPath+"/stop",JSONObject(),token)}catch(_:Exception){}; load() }
  }
  fun copyText(text:String){
   val cm=context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -2019,6 +2023,14 @@ private fun taskStatusColor(status:String):Color=when(status){
     val r=ApiClient.request("POST","/v1/agents/"+agent.id+"/chat",JSONObject().put("prompt",text).put("displayPrompt",displayPrompt).put("images",imagesJson),token)
     val u=r.optJSONObject("userMessage")
     val a=r.optJSONObject("assistantMessage")
+    if(r.optBoolean("accepted")&&u!=null&&a==null){
+     // Reply is produced on the server in the background; it arrives by polling even if the app is closed.
+     messages=messages.filterNot{it.id==tempId}+ChatMessage(u.optString("id"),"user",u.optString("content"))
+     attachments=emptyList()
+     attachmentNotice=null
+     awaitingServer=true
+     return@launch
+    }
     val userContent=u?.optString("content").orEmpty()
     val answer=a?.optString("content").orEmpty()
     if(u==null||a==null||userContent.isBlank()||answer.isBlank()) throw IllegalStateException(s("وصل رد غير مكتمل من الخادم","The server returned an incomplete chat response"))
@@ -2103,7 +2115,7 @@ private fun taskStatusColor(status:String):Color=when(status){
       ChatBubble(m,isLast=m.id==messages.lastOrNull()?.id,busy=sending,
        onCopy={copyText(m.content)},onEdit={startEdit(m)},onDelete={deleteTarget=m},onRegenerate={regenerate()})
      }
-     if(sending)item{
+     if(sending||waitingReply)item{
       Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Start){
        Surface(color=panel2,shape=RoundedCornerShape(15.dp)){
         Row(Modifier.padding(horizontal=14.dp,vertical=11.dp),verticalAlignment=Alignment.CenterVertically){
@@ -2155,7 +2167,7 @@ private fun taskStatusColor(status:String):Color=when(status){
       }
       Text(s("إضافة ملف","ADD FILE"),color=muted,style=MaterialTheme.typography.labelSmall)
      }
-     if(sending){
+     if(sending||waitingReply){
       Button({stop()},colors=ButtonDefaults.buttonColors(containerColor=Color(0xFFB3261E)),shape=RoundedCornerShape(12.dp),contentPadding=PaddingValues(horizontal=20.dp,vertical=10.dp)){
        Box(Modifier.size(11.dp).background(Color.White,RoundedCornerShape(2.dp)))
        Spacer(Modifier.width(8.dp))

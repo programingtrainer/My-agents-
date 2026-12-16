@@ -13,6 +13,8 @@ import { handleAgentChat } from "./agents/chat";
 import { handleAgentTasks } from "./agents/tasks";
 import type { TaskWorkflowParams } from "./agents/workflow";
 export { TaskWorkflow } from "./agents/workflow";
+import type { ChatReplyParams } from "./agents/chat";
+export { ChatReplyWorkflow } from "./agents/chat-workflow";
 import { handleAgentGroups } from "./agents/groups";
 import { handleGitHubRepositories } from "./github/repositories";
 import { handleGitHubApprovals } from "./github/approvals";
@@ -29,6 +31,7 @@ export interface Env {
   GEMINI_MODEL?: string;
   GROQ_MODEL?: string;
   TASK_WORKFLOW?: Workflow<TaskWorkflowParams>;
+  CHAT_WORKFLOW?: Workflow<ChatReplyParams>;
 }
 
 const json = (data: unknown, status = 200): Response => new Response(JSON.stringify(data), {
