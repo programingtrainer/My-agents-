@@ -2,6 +2,7 @@ import type { Env } from "../index";
 import { requireUser } from "../auth/routes";
 import { decryptProviderKey } from "../security/provider-keys";
 import { commitApprovedGitHubFiles, openPullRequest, validateFiles } from "./repositories";
+import { applyEdits, decodeBase64Utf8, wouldShrinkFile, type TextEdit } from "./safe-edit";
 import { parseDiscordWebhookUrl, validateDiscordMessage } from "../security/discord-webhook";
 import { isTelegramBotToken, isTelegramChatId, validateTelegramMessage } from "../security/telegram-bot";
 import { isSlackBotToken, isSlackChannelId, sendSlackMessage, validateSlackMessage } from "../security/slack";
@@ -23,6 +24,22 @@ type ApprovalPayload = {
   slackTokenFingerprint?: string;
 };
 
+async function fetchExistingFile(token: string, owner: string, repo: string, path: string): Promise<string | null> {
+  try {
+    const response = await fetch(
+      "https://api.github.com/repos/" + owner + "/" + repo + "/contents/" + path.split("/").map(encodeURIComponent).join("/"),
+      { headers: { authorization: "Bearer " + token, accept: "application/vnd.github+json", "x-github-api-version": "2022-11-28", "user-agent": "MY-AGENTS" } }
+    );
+    if (response.status === 404) return null;
+    if (!response.ok) return null; // do not block on provider hiccups
+    const data = await response.json() as { content?: string; encoding?: string; type?: string };
+    if (data.type !== "file" || data.encoding !== "base64" || typeof data.content !== "string") return null;
+    return decodeBase64Utf8(data.content);
+  } catch {
+    return null;
+  }
+}
+
 async function fingerprint(value: string): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)));
   return Array.from(digest).map((byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -36,8 +53,8 @@ export async function createGitHubApproval(
 ): Promise<Record<string, unknown>> {
   if (!env.DB) throw new Error("approval_storage_unavailable");
   const githubCredential = await env.DB.prepare(
-    "SELECT 1 AS configured FROM user_integrations WHERE user_id = ? AND provider = 'github'"
-  ).bind(userId).first<{ configured: number }>();
+    "SELECT encrypted_key, iv FROM user_integrations WHERE user_id = ? AND provider = 'github'"
+  ).bind(userId).first<{ encrypted_key: string; iv: string }>();
   if (!githubCredential) throw new Error("missing_github_key");
   const repository = typeof args.repo === "string" ? args.repo.trim() : "";
   const repoParts = repository.split("/");
@@ -55,8 +72,34 @@ export async function createGitHubApproval(
 
   let files: Array<{ path: string; content: string }>;
   try {
-    files = validateFiles(args.files);
-  } catch {
+    // Entries may carry {path, edits:[{find,replace}]} instead of full content.
+    const rawFiles = Array.isArray(args.files) ? args.files as Array<Record<string, unknown>> : [];
+    const editEntries = new Map<string, TextEdit[]>();
+    const prepared = rawFiles.map((entry) => {
+      if (entry && typeof entry === "object" && Array.isArray(entry.edits) && typeof entry.path === "string") {
+        editEntries.set(entry.path.trim().replace(/^\/+/, ""), entry.edits as TextEdit[]);
+        return { path: entry.path, content: "" };
+      }
+      return entry;
+    });
+    files = validateFiles(prepared);
+    const owner = repoParts[0] as string;
+    const repoName = repoParts[1] as string;
+    if (!env.USER_KEYS_ENCRYPTION_KEY) throw new Error("tool_storage_unavailable");
+    const token = await decryptProviderKey(githubCredential.encrypted_key, githubCredential.iv, userId, "github", env.USER_KEYS_ENCRYPTION_KEY);
+    for (const file of files) {
+      const existing = await fetchExistingFile(token, owner, repoName, file.path);
+      const edits = editEntries.get(file.path);
+      if (edits) {
+        if (existing === null) throw new Error("approval_edit_needs_existing_file");
+        file.content = applyEdits(existing, edits);
+      } else if (existing !== null && wouldShrinkFile(existing, file.content)) {
+        throw new Error("approval_would_shrink_file");
+      }
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (/^approval_(edit_|would_shrink)/.test(message)) throw error;
     throw new Error("invalid_approval_files");
   }
   if (files.length < 1 || files.length > 10) throw new Error("approval_requires_1_to_10_files");
