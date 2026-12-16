@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.graphics.BitmapFactory
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
@@ -83,6 +84,22 @@ private data class AgentApproval(val id:String,val agentId:String,val provider:S
 private data class GroupMessage(val id:String,val role:String,val agentId:String?,val content:String)
 private data class ChatMessage(val id:String,val role:String,val content:String,val provider:String?=null,val model:String?=null,val pending:Boolean=false,val failed:Boolean=false)
 private data class LocalAttachment(val uri:Uri,val name:String,val mimeType:String?)
+private fun isImageAttachment(a:LocalAttachment)=a.mimeType?.startsWith("image/")==true||a.name.substringAfterLast('.',"").lowercase() in setOf("jpg","jpeg","png","webp")
+
+/** Downscales a picked image (max 1280px) to a JPEG and returns {mime,data(base64)} for the vision models. */
+private suspend fun readImageAttachment(context:Context,attachment:LocalAttachment):JSONObject=withContext(Dispatchers.IO){
+ val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+ context.contentResolver.openInputStream(attachment.uri)?.use{BitmapFactory.decodeStream(it,null,bounds)}
+ var sample=1
+ while(bounds.outWidth/sample>1280*2||bounds.outHeight/sample>1280*2)sample*=2
+ val decoded=context.contentResolver.openInputStream(attachment.uri)?.use{BitmapFactory.decodeStream(it,null,BitmapFactory.Options().apply{inSampleSize=sample})}
+  ?:throw IllegalArgumentException("Could not read image: ${attachment.name}")
+ val scale=minOf(1f,1280f/maxOf(decoded.width,decoded.height))
+ val bitmap=if(scale<1f)android.graphics.Bitmap.createScaledBitmap(decoded,(decoded.width*scale).toInt().coerceAtLeast(1),(decoded.height*scale).toInt().coerceAtLeast(1),true) else decoded
+ val out=java.io.ByteArrayOutputStream()
+ bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG,80,out)
+ JSONObject().put("mime","image/jpeg").put("data",android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP))
+}
 private data class IntegrationStatus(val credentialSaved:Boolean,val available:Boolean,val validationStatus:String="unverified",val validatedAt:String?=null)
 private suspend fun readInlineTextAttachment(context:Context, attachment:LocalAttachment):String = withContext(Dispatchers.IO){
  val allowedExtensions=setOf("txt","md","markdown","csv","json","xml","html","htm","css","js","ts","py","java","kt","kts","c","h","cpp","hpp","cs","sql","yaml","yml","toml","ini","log","sh","gradle","properties")
@@ -1856,7 +1873,7 @@ private fun taskStatusColor(status:String):Color=when(status){
    LocalAttachment(uri,name,context.contentResolver.getType(uri))
   }
   attachments=(attachments+selected).distinctBy{it.uri}.take(10)
-  attachmentNotice=if(selected.isNotEmpty()) s("سيتم إرفاق محتوى الملفات النصية الصغيرة مباشرةً مع الرسالة دون خدمة تخزين مدفوعة. ملفات PDF والصور والملفات الثنائية غير مدعومة حاليًا.","Small text files will be included directly with the message without paid object storage. PDFs, images, and binary files are not supported yet.") else null
+  attachmentNotice=if(selected.isNotEmpty()) s("الصور (حتى 3) بتتحلل بالذكاء الاصطناعي، والملفات النصية الصغيرة بتتضاف للرسالة. PDF والفيديو لسه مش مدعومين.","Up to 3 images are analyzed by the AI; small text files are included inline. PDF and video are not supported yet.") else null
  }
  var messages by remember(agent.id){mutableStateOf<List<ChatMessage>>(emptyList())}
  var draft by remember{mutableStateOf("")}
@@ -1970,15 +1987,18 @@ private fun taskStatusColor(status:String):Color=when(status){
    return
   }
   val tempId=java.util.UUID.randomUUID().toString()
-  val displayText=typedText.ifBlank{s("حلل محتوى الملفات النصية المرفقة.","Analyze the attached text files.")}
+  val imageAttachments=selectedAttachments.filter{isImageAttachment(it)}.take(3)
+  val textAttachments=selectedAttachments.filterNot{isImageAttachment(it)}
+  val displayText=typedText.ifBlank{if(imageAttachments.isNotEmpty())s("حلل الصور المرفقة.","Analyze the attached images.") else s("حلل محتوى الملفات النصية المرفقة.","Analyze the attached text files.")}
   draft=""
   error=null
   messages=messages.filterNot{it.failed&&it.content==displayText}+ChatMessage(tempId,"user",displayText,pending=true)
   job=chatScope.launch{
    sending=true
    try{
-    val text=if(selectedAttachments.isEmpty())displayText else withContext(Dispatchers.IO){
-     val parts=selectedAttachments.map{attachment->attachment.name to readInlineTextAttachment(context,attachment)}
+    val imagesJson=JSONArray().also{arr->imageAttachments.forEach{arr.put(readImageAttachment(context,it))}}
+    val text=if(textAttachments.isEmpty())displayText else withContext(Dispatchers.IO){
+     val parts=textAttachments.map{attachment->attachment.name to readInlineTextAttachment(context,attachment)}
      val totalChars=parts.sumOf{it.second.length}
      if(totalChars>6000)throw IllegalArgumentException("Combined text attachment limit is 6,000 characters.")
      buildString{
@@ -1992,8 +2012,8 @@ private fun taskStatusColor(status:String):Color=when(status){
       }
      }.also{if(it.length>8000)throw IllegalArgumentException("Message plus attachments exceeds the 8,000-character limit.")}
     }
-    val displayPrompt=displayText+if(selectedAttachments.isNotEmpty()) "\n[Attached text files: "+selectedAttachments.joinToString(", "){it.name.take(100)}+"]" else ""
-    val r=ApiClient.request("POST","/v1/agents/"+agent.id+"/chat",JSONObject().put("prompt",text).put("displayPrompt",displayPrompt),token)
+    val displayPrompt=displayText+(if(imageAttachments.isNotEmpty()) "\n[Attached images: "+imageAttachments.size+"]" else "")+(if(textAttachments.isNotEmpty()) "\n[Attached text files: "+textAttachments.joinToString(", "){it.name.take(100)}+"]" else "")
+    val r=ApiClient.request("POST","/v1/agents/"+agent.id+"/chat",JSONObject().put("prompt",text).put("displayPrompt",displayPrompt).put("images",imagesJson),token)
     val u=r.optJSONObject("userMessage")
     val a=r.optJSONObject("assistantMessage")
     val userContent=u?.optString("content").orEmpty()

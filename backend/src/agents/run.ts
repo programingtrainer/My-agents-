@@ -193,14 +193,33 @@ function roleInstructions(agentId: string, original: string, internalReply = fal
   ].join("\n\n");
 }
 
-async function callModel(provider: Brain, key: string, model: string, system: string, prompt: string, maxTokens: number): Promise<{ text: string; model: string }> {
+export type ImageInput = { mime: string; data: string };
+export function parseImages(value: unknown): ImageInput[] {
+  if (!Array.isArray(value)) return [];
+  const out: ImageInput[] = [];
+  for (const item of value.slice(0, 3)) {
+    const raw = item as Record<string, unknown>;
+    const mime = typeof raw?.mime === "string" ? raw.mime : "";
+    const data = typeof raw?.data === "string" ? raw.data : "";
+    if (!/^image\/(jpeg|png|webp)$/.test(mime) || !/^[A-Za-z0-9+/=]+$/.test(data) || data.length < 100 || data.length > 1_500_000) continue;
+    out.push({ mime, data });
+  }
+  return out;
+}
+
+async function callModel(provider: Brain, key: string, model: string, system: string, prompt: string, maxTokens: number, images: ImageInput[] = []): Promise<{ text: string; model: string }> {
   if (provider === "openai" || provider === "groq") {
+    const sendImages = images.length > 0 && (provider === "openai" || /llama-4|vision/i.test(model));
+    if (images.length > 0 && !sendImages) throw new Error("groq_provider_error_400:model does not support images");
+    const userContent = sendImages
+      ? [{ type: "text", text: prompt }, ...images.map((img) => ({ type: "image_url", image_url: { url: "data:" + img.mime + ";base64," + img.data } }))]
+      : prompt;
     const base = provider === "openai" ? "https://api.openai.com/v1/chat/completions" : "https://api.groq.com/openai/v1/chat/completions";
     const response = await fetch(base, {
       method: "POST",
       headers: { "authorization": "Bearer " + key, "content-type": "application/json" },
       body: JSON.stringify({ model, temperature: 0.4, max_tokens: maxTokens,
-        messages: [{ role: "system", content: system }, { role: "user", content: prompt }] })
+        messages: [{ role: "system", content: system }, { role: "user", content: userContent }] })
     });
     const raw = await response.text();
     let data: { choices?: Array<{ message?: { content?: string } }>; error?: { message?: string } } = {};
@@ -216,7 +235,7 @@ async function callModel(provider: Brain, key: string, model: string, system: st
     headers: { "x-goog-api-key": key, "content-type": "application/json" },
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: system }] },
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      contents: [{ role: "user", parts: [{ text: prompt }, ...images.map((img) => ({ inlineData: { mimeType: img.mime, data: img.data } }))] }],
       generationConfig: { temperature: 0.4, maxOutputTokens: Math.max(maxTokens, 16384) }
     })
   });
@@ -250,14 +269,14 @@ async function candidateModels(provider: Brain, key: string, forceRefresh: boole
 }
 
 /** One provider, with model discovery, model fallback and short retries. */
-export async function callBrain(provider: Brain, key: string, system: string, prompt: string, maxTokens = 8192): Promise<{ text: string; model: string }> {
+export async function callBrain(provider: Brain, key: string, system: string, prompt: string, maxTokens = 8192, images: ImageInput[] = []): Promise<{ text: string; model: string }> {
   let models = await candidateModels(provider, key, false);
   let refreshed = false;
   let lastError: Error = new Error(provider + "_provider_error_404:no_model_available");
   for (let i = 0; i < models.length && i < 4; i++) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        return await callModel(provider, key, models[i], system, prompt, maxTokens);
+        return await callModel(provider, key, models[i], system, prompt, maxTokens, images);
       } catch (error) {
         lastError = error instanceof Error ? error : new Error("unknown_error");
         const kind = classifyFailure(lastError.message);
@@ -278,13 +297,15 @@ export async function callBrain(provider: Brain, key: string, system: string, pr
 
 /** Tries the preferred provider, then the user's other configured providers. */
 export async function callBrainResilient(
-  brain: ResolvedBrain, system: string, prompt: string, maxTokens = 8192
+  brain: ResolvedBrain, system: string, prompt: string, maxTokens = 8192, images: ImageInput[] = []
 ): Promise<{ text: string; model: string; provider: Brain }> {
-  const chain = [{ provider: brain.provider, key: brain.key }, ...(brain.fallbacks || [])];
+  let chain = [{ provider: brain.provider, key: brain.key }, ...(brain.fallbacks || [])];
+  // Vision first: Gemini and OpenAI read images; Groq only on some models.
+  if (images.length) chain = [...chain].sort((a, b) => Number(a.provider === "groq") - Number(b.provider === "groq"));
   let firstError: Error | null = null;
   for (const item of chain) {
     try {
-      const out = await callBrain(item.provider, item.key, system, prompt, maxTokens);
+      const out = await callBrain(item.provider, item.key, system, prompt, maxTokens, images);
       return { ...out, provider: item.provider };
     } catch (error) {
       const err = error instanceof Error ? error : new Error("unknown_error");
@@ -684,7 +705,7 @@ function progressLabel(tool: string, args: Record<string, unknown>): string {
   return "بينفذ خطوة";
 }
 
-export async function runAgentForUser(env: Env, userId: string, agentId: string, prompt: string, allowLeadershipOrchestration = true, reportProgress = false): Promise<Response> {
+export async function runAgentForUser(env: Env, userId: string, agentId: string, prompt: string, allowLeadershipOrchestration = true, reportProgress = false, images: ImageInput[] = []): Promise<Response> {
   if (!env.DB || !env.USER_KEYS_ENCRYPTION_KEY) return json({ error: "Secure AI execution is not configured on the server" }, 503);
   configureModels(env);
   const agent = getAgent(agentId);
@@ -766,9 +787,10 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       });
     }
 
+    const callWithImages = (sys: string, pr: string, mt?: number) => callBrainResilient(brain, sys, pr, mt ?? 8192, images);
     const progress = reportProgress ? makeProgress(env, userId, agent.id) : async (_step: string) => {};
     await progress("بيفهم طلبك ويفكر");
-    let result = await callBrainResilient(brain, system, prompt.trim());
+    let result = await callWithImages(system, prompt.trim());
     const toolsUsed: string[] = [];
     const toolHistory: string[] = [];
     const executedCalls = new Set<string>();
@@ -782,7 +804,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
     for (;;) {
     while (toolCalls < maxToolCalls) {
       for (let repair = 0; repair < 2 && looksLikeBrokenToolCall(result.text); repair++) {
-        result = await callBrainResilient(brain, [
+        result = await callWithImages([
           system, ...toolHistory,
           "Your previous tool call was NOT valid JSON (or was cut off). Re-send exactly ONE tool call as a single valid JSON object and nothing else: no prose, no markdown fences, every newline inside strings written as \\n and every double quote inside strings escaped. Keep file contents compact so the JSON is complete."
         ].join("\n\n"), prompt.trim(), 16384);
@@ -891,7 +913,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
         "Use the available tool results as evidence. If more information is essential, request one permitted tool call using the required JSON format. Otherwise answer the original user task."
       ].join("\n\n");
       await progress("بيراجع النتايج ويجهز الرد");
-      result = await callBrainResilient(brain, followUpSystem, prompt.trim());
+      result = await callWithImages(followUpSystem, prompt.trim());
     }
 
     // Guard: a leader must never end a message with a promise ("I will prepare...") or claim an
@@ -905,7 +927,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
       if (promises || claimsPr || skippedDelegation) {
         nudged = true;
         await progress("بيراجع شغله قبل ما يرد");
-        result = await callBrainResilient(brain, [
+        result = await callWithImages([
           system, ...toolHistory,
           "Your previous draft " + (claimsPr ? "claimed an upload/pull request that no tool performed" : skippedDelegation && !promises ? "did the work alone without consulting any specialist" : "promised to do something later instead of doing it") + ".",
           "Do the work NOW in this reply: " + (skippedDelegation ? "delegate to the right specialists with ask_specialist (use consults for several at once) and output ONLY that tool-call JSON. " : "") + "if a tool is needed (github_propose_changes, ask_specialist, ...) output ONLY the tool-call JSON. If you truly cannot, say plainly and briefly why and what you need from the user. Never end with a promise, and never claim an action that a tool result does not confirm."
@@ -924,7 +946,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
         ...toolHistory,
         "The tool-call budget is exhausted. Do not request or claim any more tool calls. Answer the user's original task using the results already collected, and clearly state any remaining uncertainty."
       ].join("\n\n");
-      result = await callBrainResilient(brain, finalSystem, prompt.trim());
+      result = await callWithImages(finalSystem, prompt.trim());
     }
     const leaderClaimWithoutProof = isLeader && STRICT_CLAIM.test(result.text) && !toolsUsed.includes("github_propose_changes") && !/(مقدرتش|لم أتمكن|فشل|مش قادر|لسه مفيش)/.test(result.text);
     if (leaderClaimWithoutProof) {
@@ -1008,5 +1030,5 @@ export async function handleAgentRun(request: Request, env: Env, pathname: strin
   if (typeof body.prompt !== "string" || !body.prompt.trim() || body.prompt.length > 12000) {
     return json({ error: "Enter a task between 1 and 12000 characters" }, 400);
   }
-  return runAgentForUser(env, user.id, match[1], body.prompt.trim(), body.allowLeadershipOrchestration !== false, body.reportProgress === true);
+  return runAgentForUser(env, user.id, match[1], body.prompt.trim(), body.allowLeadershipOrchestration !== false, body.reportProgress === true, parseImages(body.images));
 }
