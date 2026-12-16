@@ -30,5 +30,10 @@ name = "my-agents-task-workflow"
 binding = "TASK_WORKFLOW"
 class_name = "TaskWorkflow"
 
+[[workflows]]
+name = "my-agents-chat-workflow"
+binding = "CHAT_WORKFLOW"
+class_name = "ChatReplyWorkflow"
+
 [triggers]
 crons = ["*/5 * * * *", "0 * * * *"]
