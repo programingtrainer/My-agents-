@@ -7,6 +7,7 @@ import { handleUserProviderKeys } from "./providers/user-keys";
 import { handleRouter } from "./providers/router";
 import { handleAgentRun } from "./agents/run";
 import { handleAgentArchive } from "./agents/archive";
+import { handleImages } from "./agents/images";
 import { handleAgentMemory } from "./agents/memory";
 import { handleAgentChat } from "./agents/chat";
 import { handleAgentTasks } from "./agents/tasks";
@@ -75,6 +76,9 @@ export default {
 
     const groupResponse = await handleAgentGroups(request, env, url.pathname);
     if (groupResponse) return groupResponse;
+
+    const imagesResponse = await handleImages(request, env, url.pathname);
+    if (imagesResponse) return imagesResponse;
 
     const archiveResponse = await handleAgentArchive(request, env, url.pathname);
     if (archiveResponse) return archiveResponse;
