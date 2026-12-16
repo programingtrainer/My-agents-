@@ -1880,13 +1880,13 @@ private fun taskStatusColor(status:String):Color=when(status){
  chatApiToken=token
  var messages by remember(agent.id){mutableStateOf<List<ChatMessage>>(emptyList())}
  var awaitingServer by remember(agent.id){mutableStateOf(false)}
- val lastIsUser=messages.lastOrNull()?.let{it.role=="user"&&!it.failed&&!it.pending}==true
- val waitingReply=!sending&&lastIsUser&&(awaitingServer||progress.isNotBlank())
- LaunchedEffect(lastIsUser){if(!lastIsUser)awaitingServer=false}
  var draft by remember{mutableStateOf("")}
  var loading by remember{mutableStateOf(true)}
  var sending by remember{mutableStateOf(false)}
  var progress by remember{mutableStateOf("")}
+ val lastIsUser=messages.lastOrNull()?.let{it.role=="user"&&!it.failed&&!it.pending}==true
+ val waitingReply=!sending&&lastIsUser&&(awaitingServer||progress.isNotBlank())
+ LaunchedEffect(lastIsUser){if(!lastIsUser)awaitingServer=false}
  var error by remember{mutableStateOf<String?>(null)}
  val listState= rememberLazyListState()
  var job by remember{mutableStateOf<Job?>(null)}
