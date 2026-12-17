@@ -1,7 +1,7 @@
 import type { Env } from "../index";
 import { requireUser } from "../auth/routes";
 
-const allowed = new Set(["openai", "gemini", "groq"]);
+const allowed = new Set(["openai", "gemini", "groq", "deepseek"]);
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
   status,
   headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
@@ -20,7 +20,7 @@ export async function handleRouter(request: Request, env: Env, pathname: string)
     const preferences: Record<string, string> = {};
     for (const row of rows.results || []) preferences[row.agent_id] = row.provider;
     const configuredRows = await env.DB.prepare(
-      "SELECT provider FROM user_integrations WHERE user_id = ? AND provider IN ('openai', 'gemini', 'groq')"
+      "SELECT provider FROM user_integrations WHERE user_id = ? AND provider IN ('openai', 'gemini', 'groq', 'deepseek')"
     ).bind(user.id).all<{ provider: string }>();
     return json({
       defaultProvider: preferences["*"] || "openai",
@@ -35,7 +35,7 @@ export async function handleRouter(request: Request, env: Env, pathname: string)
     catch { return json({ error: "Invalid JSON body" }, 400); }
     const provider = body.provider;
     const agentId = typeof body.agentId === "string" ? body.agentId : "*";
-    if (typeof provider !== "string" || !allowed.has(provider)) return json({ error: "Choose ChatGPT, Gemini, or Groq" }, 400);
+    if (typeof provider !== "string" || !allowed.has(provider)) return json({ error: "Choose ChatGPT, Gemini, Groq, or DeepSeek" }, 400);
     if (agentId !== "*" && !/^[a-z0-9_-]{2,80}$/.test(agentId)) return json({ error: "Invalid agent id" }, 400);
     const credential = await env.DB.prepare(
       "SELECT 1 AS configured FROM user_integrations WHERE user_id = ? AND provider = ?"

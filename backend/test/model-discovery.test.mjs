@@ -43,3 +43,11 @@ test("failure classification", () => {
   assert.equal(shouldFailover("quota"), true);
   assert.equal(shouldFailover("bad_request"), false);
 });
+
+test("deepseek ranking prefers v4 pro, then flash, ignores unrelated and vision-exp aliases", () => {
+  const ranked = rankModels("deepseek", ["deepseek-v4-flash-vision-exp", "deepseek-reasoner", "deepseek-flash", "deepseek-v4-pro", "deepseek-chat", "other"]);
+  assert.deepEqual(ranked, ["deepseek-v4-pro", "deepseek-flash", "deepseek-chat", "deepseek-reasoner"]);
+});
+test("deepseek model list uses the OpenAI-style data array", () => {
+  assert.deepEqual(extractModelIds("deepseek", { data: [{ id: "deepseek-flash" }, { id: "deepseek-v4-pro" }] }), ["deepseek-flash", "deepseek-v4-pro"]);
+});

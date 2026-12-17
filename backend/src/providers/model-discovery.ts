@@ -2,7 +2,7 @@
 // can actually access, plus provider error classification. No network here
 // except listModels(), which only receives an already-decrypted key.
 
-export type BrainName = "openai" | "gemini" | "groq";
+export type BrainName = "openai" | "gemini" | "groq" | "deepseek";
 
 const EXCLUDE = /(embed|whisper|tts|transcribe|audio|realtime|image|dall-e|moderation|guard|safeguard|vision-preview|search-preview|computer-use|codex|davinci|babbage|instruct|aqa|imagen|veo|learnlm|robotics|gemma-3n|orpheus|playai|distil-whisper|prompt-guard|compound|deep-research|-live|embedding|tuning|-exp-|preview-tts|native-audio|thinking-exp)/i;
 
@@ -10,7 +10,9 @@ const EXCLUDE = /(embed|whisper|tts|transcribe|audio|realtime|image|dall-e|moder
 const PREFERRED: Record<BrainName, RegExp[]> = {
   openai: [/^gpt-4o-mini$/, /^gpt-4\.1-mini$/, /^gpt-4o$/, /^gpt-4\.1$/, /^gpt-5-mini$/, /^gpt-5/, /^gpt-4o-mini-/, /^gpt-4o-/, /^gpt-4/, /^gpt-3\.5-turbo$/, /^o\d-mini$/],
   gemini: [/^gemini-2\.5-flash$/, /^gemini-2\.0-flash$/, /^gemini-flash-latest$/, /^gemini-2\.5-flash-lite$/, /^gemini-2\.0-flash-lite$/, /^gemini-2\.5-pro$/, /^gemini-.*flash/, /^gemini-.*pro/, /^gemini-/],
-  groq: [/^llama-3\.3-70b-versatile$/, /^llama-3\.1-70b-versatile$/, /^openai\/gpt-oss-120b$/, /^openai\/gpt-oss-20b$/, /^meta-llama\/llama-4/, /^llama-3\.1-8b-instant$/, /^qwen/, /^moonshotai\//, /^llama/, /^mixtral/, /^gemma/]
+  groq: [/^llama-3\.3-70b-versatile$/, /^llama-3\.1-70b-versatile$/, /^openai\/gpt-oss-120b$/, /^openai\/gpt-oss-20b$/, /^meta-llama\/llama-4/, /^llama-3\.1-8b-instant$/, /^qwen/, /^moonshotai\//, /^llama/, /^mixtral/, /^gemma/],
+  // Pro is the smartest; Flash is the cheaper default. Legacy aliases come last.
+  deepseek: [/^deepseek-v4-pro$/, /^deepseek-flash$/, /^deepseek-v4-flash$/, /^deepseek-chat$/, /^deepseek-reasoner$/]
 };
 
 export function extractModelIds(provider: BrainName, payload: unknown): string[] {
@@ -52,6 +54,7 @@ export function rankModels(provider: BrainName, ids: string[]): string[] {
 export async function listModels(provider: BrainName, key: string): Promise<string[]> {
   const url = provider === "openai" ? "https://api.openai.com/v1/models"
     : provider === "groq" ? "https://api.groq.com/openai/v1/models"
+    : provider === "deepseek" ? "https://api.deepseek.com/models"
     : "https://generativelanguage.googleapis.com/v1beta/models?pageSize=200";
   const headers: Record<string, string> = provider === "gemini" ? { "x-goog-api-key": key } : { authorization: "Bearer " + key };
   const response = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });

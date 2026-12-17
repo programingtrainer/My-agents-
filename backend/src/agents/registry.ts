@@ -1,4 +1,4 @@
-export type ProviderId = "auto" | "openai" | "gemini" | "groq";
+export type ProviderId = "auto" | "openai" | "gemini" | "groq" | "deepseek";
 
 export interface AgentDefinition {
   id: string;

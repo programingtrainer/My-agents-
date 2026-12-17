@@ -6,7 +6,7 @@
 2. The user selects an agent or group and submits a task (`/v1/tasks`).
 3. The Worker verifies the session, the agent's allowed tools and the user's integration permissions.
 4. The planner and intent classifier decide how to run the task; long-running work executes in a Cloudflare Workflow (`TaskWorkflow`) with retries and recovery.
-5. The provider router picks OpenAI, Gemini or Groq and calls it with the **user's own decrypted key**.
+5. The provider router picks OpenAI, Gemini, Groq or DeepSeek and calls it with the **user's own decrypted key**.
 6. Results, steps, memories and audit events are stored in D1 and returned to the app.
 7. Any external or consequential action (GitHub write, Telegram, Discord, Slack) is created as a pending approval and runs only after the user approves it.
 
