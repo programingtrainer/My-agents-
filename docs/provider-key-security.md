@@ -1,7 +1,7 @@
 # Per-user AI provider credentials
 
 ## User experience
-Each signed-in account has its own Provider Keys screen. The user can add or replace an OpenAI, Gemini, or Groq key, see whether each provider is configured, and delete a saved key. The screen never displays a saved key again; it only displays a configured/not-configured state.
+Each signed-in account has its own Provider Keys screen. The user can add or replace an OpenAI, Gemini, Groq, or DeepSeek key, see whether each provider is configured, and delete a saved key. The screen never displays a saved key again; it only displays a configured/not-configured state.
 
 ## Request flow
 1. The Android app sends the key over HTTPS to an authenticated API endpoint.

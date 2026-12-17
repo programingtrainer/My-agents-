@@ -8,7 +8,7 @@ import { classifyProviderValidationFailure } from "./provider-validation";
 import { fetchProviderValidationResponse } from "./provider-fetch";
 
 const providers = new Set<ProviderId>([
-  "openai", "gemini", "groq", "github", "cloudflare", "huggingface",
+  "openai", "gemini", "groq", "deepseek", "github", "cloudflare", "huggingface",
   "telegram", "discord", "slack", "notion", "supabase", "firebase",
   "tavily", "resend"
 ]);
@@ -38,7 +38,7 @@ export async function handleUserProviderKeys(
   const validateMatch = /^\/v1\/providers\/validate\/([a-z0-9_-]+)$/.exec(pathname);
   if (request.method === "POST" && validateMatch) {
     const provider = validateMatch[1] as ProviderId;
-    const supported = new Set<ProviderId>(["openai", "gemini", "groq", "github", "discord", "telegram", "slack"]);
+    const supported = new Set<ProviderId>(["openai", "gemini", "groq", "deepseek", "github", "discord", "telegram", "slack"]);
     if (!supported.has(provider)) {
       return json({ error: "Credential validation is not available for this integration" }, 422);
     }
@@ -69,6 +69,9 @@ export async function handleUserProviderKeys(
         headers = { authorization: "Bearer " + key };
       } else if (provider === "groq") {
         endpoint = "https://api.groq.com/openai/v1/models";
+        headers = { authorization: "Bearer " + key };
+      } else if (provider === "deepseek") {
+        endpoint = "https://api.deepseek.com/models";
         headers = { authorization: "Bearer " + key };
       } else if (provider === "github") {
         endpoint = "https://api.github.com/user";

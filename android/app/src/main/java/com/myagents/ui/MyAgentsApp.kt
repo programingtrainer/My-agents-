@@ -160,9 +160,9 @@ private val panel2=Ds.surfaceHigh
 private val cyan=Ds.accent
 private val muted=Ds.muted
 private val green=Ds.ok
-private val brains=listOf("openai" to "ChatGPT","gemini" to "Gemini","groq" to "Groq")
+private val brains=listOf("openai" to "ChatGPT","gemini" to "Gemini","groq" to "Groq","deepseek" to "DeepSeek")
 private val services=listOf(
- "openai" to "OpenAI / ChatGPT","gemini" to "Google Gemini","groq" to "Groq",
+ "openai" to "OpenAI / ChatGPT","gemini" to "Google Gemini","groq" to "Groq","deepseek" to "DeepSeek",
  "github" to "GitHub","cloudflare" to "Cloudflare","huggingface" to "Hugging Face",
  "telegram" to "Telegram","discord" to "Discord","slack" to "Slack","notion" to "Notion",
  "supabase" to "Supabase","firebase" to "Firebase","tavily" to "Tavily Search","resend" to "Resend"
@@ -1681,7 +1681,7 @@ private fun taskStatusColor(status:String):Color=when(status){
   val credentials=response.optJSONObject("credentials")?:response.optJSONObject("providers")?:JSONObject()
   val capabilities=response.optJSONObject("capabilities")?:JSONObject()
   val validations=response.optJSONObject("validations")?:JSONObject()
-  val implemented=setOf("openai","gemini","groq","github","tavily","discord","telegram","slack")
+  val implemented=setOf("openai","gemini","groq","deepseek","github","tavily","discord","telegram","slack")
   status=services.associate{(id,_)->
    val capability=capabilities.optJSONObject(id)
    val validation=validations.optJSONObject(id)
@@ -1719,7 +1719,7 @@ private fun taskStatusColor(status:String):Color=when(status){
  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
   PageHeader(s("الاتصالات والمفاتيح","Connections & keys"),back)
   DsHero(s("API CENTER","API CENTER"),s("اربط الخدمات اللي الإيجنتس بيستخدموها","Connect the services your agents use"),
-   s("هنا بتحط مفاتيح OpenAI وGemini وGroq (العقول)، وGitHub وSlack وTelegram وغيرهم (الأدوات). المفاتيح بتتشفر ومحدش يقدر يشوفها تاني، وتقدر تتأكد إنها شغالة بزرار التحقق.","Add keys for the AI brains (OpenAI, Gemini, Groq) and tools (GitHub, Slack, Telegram…). Keys are encrypted and never shown again; use Validate to confirm they work.")){
+   s("هنا بتحط مفاتيح OpenAI وGemini وGroq وDeepSeek (العقول)، وGitHub وSlack وTelegram وغيرهم (الأدوات). المفاتيح بتتشفر ومحدش يقدر يشوفها تاني، وتقدر تتأكد إنها شغالة بزرار التحقق.","Add keys for the AI brains (OpenAI, Gemini, Groq, DeepSeek) and tools (GitHub, Slack, Telegram…). Keys are encrypted and never shown again; use Validate to confirm they work.")){
    Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
     DsStat(savedCount.toString(),s("مفاتيح محفوظة","Keys saved"),Ds.accent,Modifier.weight(1f))
     DsStat(implementedCount.toString(),s("خدمات مدعومة","Supported"),Ds.ok,Modifier.weight(1f))
@@ -1728,7 +1728,7 @@ private fun taskStatusColor(status:String):Color=when(status){
   OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),placeholder={Text(s("دوّر على خدمة...","Search services..."))},singleLine=true,shape=RoundedCornerShape(15.dp))
   if(note!=null)DsCard(Modifier.fillMaxWidth(),container=Ds.surfaceHigh){Text(note!!,Modifier.padding(12.dp),color=Ds.accent,style=MaterialTheme.typography.bodySmall)}
   services.filter{it.first.contains(query,true)||it.second.contains(query,true)}.forEach{(id,name)->
-    IntegrationCard(id,name,status[id]?:IntegrationStatus(false,id in setOf("openai","gemini","groq","github","tavily","discord","telegram","slack")),busy==id,{save(id,it)},{delete(id)},{validate(id)})
+    IntegrationCard(id,name,status[id]?:IntegrationStatus(false,id in setOf("openai","gemini","groq","deepseek","github","tavily","discord","telegram","slack")),busy==id,{save(id,it)},{delete(id)},{validate(id)})
   }
   Spacer(Modifier.height(24.dp))
  }
@@ -1759,7 +1759,7 @@ private fun taskStatusColor(status:String):Color=when(status){
     Column(verticalArrangement=Arrangement.spacedBy(7.dp)){
      OutlinedTextField(secret,{secret=it},Modifier.fillMaxWidth(),label={Text(if(id=="discord")s("رابط Discord Webhook","Discord webhook URL") else if(id=="telegram")s("Telegram Bot Token","Telegram bot token") else if(id=="slack")s("Slack Bot Token (xoxb-)","Slack Bot Token (xoxb-)") else if(state.credentialSaved)s("مفتاح جديد للاستبدال","New key to replace") else s("مفتاح API أو رمز وصول","API key / Access token"))},visualTransformation=PasswordVisualTransformation(),singleLine=true)
      Button({save(secret);secret=""},Modifier.fillMaxWidth(),enabled=!busy&&secret.trim().length>=8){Text(if(state.credentialSaved)s("تحديث المفتاح","UPDATE KEY") else s("حفظ المفتاح","SAVE KEY"))}
-     if(state.credentialSaved&&state.available&&id in setOf("openai","gemini","groq","github","discord","telegram","slack")) {
+     if(state.credentialSaved&&state.available&&id in setOf("openai","gemini","groq","deepseek","github","discord","telegram","slack")) {
       OutlinedButton(validate,Modifier.fillMaxWidth(),enabled=!busy){Text(s("التحقق من صلاحية المفتاح","VALIDATE CREDENTIAL"))}
      }
      if(state.credentialSaved)TextButton(delete,Modifier.fillMaxWidth(),enabled=!busy){Text(s("إزالة المفتاح المحفوظ","REMOVE SAVED KEY"))}
@@ -1780,14 +1780,14 @@ private fun taskStatusColor(status:String):Color=when(status){
    val all=r.optJSONObject("agents")
    val list=r.optJSONArray("configuredProviders")
    configured=(0 until (list?.length()?:0)).mapNotNull{list?.optString(it)}.toSet()
-   chosen=if(agent==null)r.optString("defaultProvider","openai") else all?.optString(agent.id)?.takeIf{it in listOf("openai","gemini","groq")}?:r.optString("defaultProvider","openai")
+   chosen=if(agent==null)r.optString("defaultProvider","openai") else all?.optString(agent.id)?.takeIf{it in listOf("openai","gemini","groq","deepseek")}?:r.optString("defaultProvider","openai")
    if(chosen !in configured) note=s("لا يوجد مزود ذكاء اصطناعي متصل بعد. أضف مفتاح API أولاً.","No AI provider is connected yet. Add an API key first.")
   }catch(e:Exception){note=e.message}
  }
   Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
   PageHeader(if(agent==null)s("الراوتر","AI Router") else s("عقل الإيجنت","Agent brain"),back)
   DsHero(s("إيه ده؟","WHAT IS THIS?"),if(agent==null)s("اختار الذكاء اللي بيشغّل الفريق","Pick the AI that powers your team") else s("اختار الذكاء بتاع "+agent.name,"Pick the AI for "+agent.name),
-   s("الراوتر بيحدد أنهي مزود (OpenAI أو Gemini أو Groq) يجاوب. اللي تختاره هو اللي هيتستخدم فعلاً، ولو فشل هتشوف السبب الحقيقي. لو مختارتش حاجة، النظام بيجرب المتاح تلقائي.","The router decides which provider answers. The one you pick is the one used, and if it fails you see the real reason. With no choice, the system tries what is available."))
+   s("الراوتر بيحدد أنهي مزود (OpenAI أو Gemini أو Groq أو DeepSeek) يجاوب. اللي تختاره هو اللي هيتستخدم فعلاً، ولو فشل هتشوف السبب الحقيقي. لو مختارتش حاجة، النظام بيجرب المتاح تلقائي.","The router decides which provider answers. The one you pick is the one used, and if it fails you see the real reason. With no choice, the system tries what is available."))
   brains.forEach{(id,label)->
    val isReady=id in configured
    val picked=chosen==id
@@ -1796,7 +1796,7 @@ private fun taskStatusColor(status:String):Color=when(status){
      DsAvatar(label.take(1).uppercase(),size=44.dp,brush=if(picked)Ds.brandBrush else Brush.linearGradient(listOf(Ds.line,Ds.line)))
      Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
       Text(label,color=Ds.text,style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.Bold)
-      Text(when(id){"openai"->"OpenAI";"gemini"->"Google AI";else->"Groq"},color=Ds.muted,style=MaterialTheme.typography.bodySmall)
+      Text(when(id){"openai"->"OpenAI";"gemini"->"Google AI";"deepseek"->"DeepSeek AI";else->"Groq"},color=Ds.muted,style=MaterialTheme.typography.bodySmall)
      }
      DsPill(if(picked)s("مختار","Selected") else if(isReady)s("جاهز","Ready") else s("محتاج مفتاح","Key needed"),if(picked)Ds.accent else if(isReady)Ds.ok else Ds.muted)
     }

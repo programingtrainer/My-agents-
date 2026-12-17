@@ -7,8 +7,8 @@ import { detectLeadershipRecipient, extractLatestUserRequest, isExplicitExecutio
 import { sanitizeUserFacing, stripLongCode, OPERATING_PRINCIPLES, groupPlaybook, leaderPlaybook, pickModel, type ModelOverrides } from "./intelligence.ts";
 import { createDiscordApproval, createGitHubApproval, createSlackApproval, createTelegramApproval } from "../github/approvals";
 
-type Brain = "openai" | "gemini" | "groq";
-const brains = new Set<Brain>(["openai", "gemini", "groq"]);
+type Brain = "openai" | "gemini" | "groq" | "deepseek";
+const brains = new Set<Brain>(["openai", "gemini", "groq", "deepseek"]);
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
 });
@@ -17,11 +17,11 @@ import { generateImageForUser } from "./images";
 import { listModels, rankModels, classifyFailure, shouldTryNextModel, shouldFailover, failureMessage } from "../providers/model-discovery.ts";
 type ResolvedBrain = { provider: Brain; key: string; fallbacks?: Array<{ provider: Brain; key: string }> };
 
-// Optional per-deployment model overrides (OPENAI_MODEL, GEMINI_MODEL, GROQ_MODEL).
+// Optional per-deployment model overrides (OPENAI_MODEL, GEMINI_MODEL, GROQ_MODEL, DEEPSEEK_MODEL).
 // Values are constant for a deployment, so a module-level copy is safe.
 let modelOverrides: ModelOverrides = {};
 export function configureModels(env: Env): void {
-  modelOverrides = { openai: env.OPENAI_MODEL, gemini: env.GEMINI_MODEL, groq: env.GROQ_MODEL };
+  modelOverrides = { openai: env.OPENAI_MODEL, gemini: env.GEMINI_MODEL, groq: env.GROQ_MODEL, deepseek: env.DEEPSEEK_MODEL };
 }
 
 export async function resolveUserBrain(env: Env, userId: string, agentId: string): Promise<ResolvedBrain | null> {
@@ -31,13 +31,13 @@ export async function resolveUserBrain(env: Env, userId: string, agentId: string
       "SELECT agent_id, provider FROM user_router_preferences WHERE user_id = ? AND agent_id IN ('*', ?)"
     ).bind(userId, agentId).all<{ agent_id: string; provider: string }>(),
     env.DB.prepare(
-      "SELECT provider, encrypted_key, iv FROM user_integrations WHERE user_id = ? AND provider IN ('openai','gemini','groq')"
+      "SELECT provider, encrypted_key, iv FROM user_integrations WHERE user_id = ? AND provider IN ('openai','gemini','groq','deepseek')"
     ).bind(userId).all<{ provider: string; encrypted_key: string; iv: string }>()
   ]);
   const preferredAgent = preferences.results?.find((row) => row.agent_id === agentId)?.provider;
   const preferredGlobal = preferences.results?.find((row) => row.agent_id === "*")?.provider;
   const saved = new Map((credentials.results || []).map((row) => [row.provider, row]));
-  const order = [...new Set([preferredAgent, preferredGlobal, "openai", "gemini", "groq"]
+  const order = [...new Set([preferredAgent, preferredGlobal, "openai", "gemini", "groq", "deepseek"]
     .filter((provider): provider is string => typeof provider === "string" && brains.has(provider as Brain)))];
   const usable: Array<{ provider: Brain; key: string }> = [];
   for (const providerName of order) {
@@ -210,17 +210,20 @@ export function parseImages(value: unknown): ImageInput[] {
 }
 
 async function callModel(provider: Brain, key: string, model: string, system: string, prompt: string, maxTokens: number, images: ImageInput[] = []): Promise<{ text: string; model: string }> {
-  if (provider === "openai" || provider === "groq") {
-    const sendImages = images.length > 0 && (provider === "openai" || /llama-4|vision/i.test(model));
-    if (images.length > 0 && !sendImages) throw new Error("groq_provider_error_400:model does not support images");
+  if (provider === "openai" || provider === "groq" || provider === "deepseek") {
+    const sendImages = images.length > 0 && (provider === "openai" || (provider === "groq" && /llama-4|vision/i.test(model)));
+    if (images.length > 0 && !sendImages) throw new Error(provider + "_provider_error_400:model does not support images");
     const userContent = sendImages
       ? [{ type: "text", text: prompt }, ...images.map((img) => ({ type: "image_url", image_url: { url: "data:" + img.mime + ";base64," + img.data } }))]
       : prompt;
-    const base = provider === "openai" ? "https://api.openai.com/v1/chat/completions" : "https://api.groq.com/openai/v1/chat/completions";
+    const base = provider === "openai" ? "https://api.openai.com/v1/chat/completions"
+      : provider === "deepseek" ? "https://api.deepseek.com/chat/completions"
+      : "https://api.groq.com/openai/v1/chat/completions";
+    const outTokens = provider === "deepseek" ? Math.min(maxTokens, 8192) : maxTokens;
     const response = await fetch(base, {
       method: "POST",
       headers: { "authorization": "Bearer " + key, "content-type": "application/json" },
-      body: JSON.stringify({ model, temperature: 0.4, max_tokens: maxTokens,
+      body: JSON.stringify({ model, temperature: 0.4, max_tokens: outTokens,
         messages: [{ role: "system", content: system }, { role: "user", content: userContent }] })
     });
     const raw = await response.text();
@@ -302,8 +305,9 @@ export async function callBrainResilient(
   brain: ResolvedBrain, system: string, prompt: string, maxTokens = 8192, images: ImageInput[] = []
 ): Promise<{ text: string; model: string; provider: Brain }> {
   let chain = [{ provider: brain.provider, key: brain.key }, ...(brain.fallbacks || [])];
-  // Vision first: Gemini and OpenAI read images; Groq only on some models.
-  if (images.length) chain = [...chain].sort((a, b) => Number(a.provider === "groq") - Number(b.provider === "groq"));
+  // Vision first: Gemini and OpenAI read images; Groq only on some models; DeepSeek not at all.
+  const visionRank = (p: Brain) => (p === "deepseek" ? 2 : p === "groq" ? 1 : 0);
+  if (images.length) chain = [...chain].sort((a, b) => visionRank(a.provider) - visionRank(b.provider));
   let firstError: Error | null = null;
   for (const item of chain) {
     try {
@@ -719,7 +723,7 @@ export async function runAgentForUser(env: Env, userId: string, agentId: string,
     return json({
       error: "missing_brain_key",
       provider: "auto",
-      message: "No usable OpenAI, Gemini, or Groq key is saved. Add and validate at least one AI provider in API Center."
+      message: "No usable OpenAI, Gemini, Groq, or DeepSeek key is saved. Add and validate at least one AI provider in API Center."
     }, 409);
   }
   const provider = brain.provider;

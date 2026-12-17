@@ -30,6 +30,7 @@ export interface Env {
   OPENAI_MODEL?: string;
   GEMINI_MODEL?: string;
   GROQ_MODEL?: string;
+  DEEPSEEK_MODEL?: string;
   TASK_WORKFLOW?: Workflow<TaskWorkflowParams>;
   CHAT_WORKFLOW?: Workflow<ChatReplyParams>;
 }
@@ -117,13 +118,13 @@ export default {
         validatedAt: row.validated_at
       }]));
       const providerIds = [
-        "openai", "gemini", "groq", "github", "cloudflare", "huggingface",
+        "openai", "gemini", "groq", "deepseek", "github", "cloudflare", "huggingface",
         "telegram", "discord", "slack", "notion", "supabase", "firebase",
         "tavily", "resend"
       ];
       // A saved credential is not proof that an integration is implemented or
       // that the remote service accepted the credential. Keep these states separate.
-      const available = new Set(["openai", "gemini", "groq", "github", "tavily", "discord", "telegram", "slack"]);
+      const available = new Set(["openai", "gemini", "groq", "deepseek", "github", "tavily", "discord", "telegram", "slack"]);
       return json({
         providers: Object.fromEntries(providerIds.map((provider) => [provider, configured.has(provider)])),
         credentials: Object.fromEntries(providerIds.map((provider) => [provider, configured.has(provider)])),

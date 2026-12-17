@@ -66,17 +66,18 @@ export function leaderPlaybook(agentId: string): string {
   return "";
 }
 
-export type ModelOverrides = { openai?: string; gemini?: string; groq?: string };
+export type ModelOverrides = { openai?: string; gemini?: string; groq?: string; deepseek?: string };
 
 export const DEFAULT_MODELS = {
   openai: "gpt-4o-mini",
   gemini: "gemini-2.5-flash",
-  groq: "llama-3.3-70b-versatile"
+  groq: "llama-3.3-70b-versatile",
+  deepseek: "deepseek-flash"
 } as const;
 
 const MODEL_NAME = /^[A-Za-z0-9._:/-]{1,80}$/;
 
-export function pickModel(provider: "openai" | "gemini" | "groq", overrides: ModelOverrides): string {
+export function pickModel(provider: "openai" | "gemini" | "groq" | "deepseek", overrides: ModelOverrides): string {
   const candidate = overrides[provider];
   return typeof candidate === "string" && MODEL_NAME.test(candidate) ? candidate : DEFAULT_MODELS[provider];
 }

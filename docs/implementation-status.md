@@ -9,7 +9,7 @@
 
 **Providers and keys**
 - Per-user encrypted provider keys (AES-256-GCM), save/replace/delete, never returned to clients.
-- Provider validation and a router across OpenAI, Gemini and Groq.
+- Provider validation and a router across OpenAI, Gemini, Groq and DeepSeek.
 - Integration states for GitHub, Tavily, Discord, Telegram and Slack; other listed providers store credentials only.
 
 **Agents**
