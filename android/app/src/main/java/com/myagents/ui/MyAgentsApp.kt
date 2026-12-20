@@ -1785,6 +1785,7 @@ private fun taskStatusColor(status:String):Color=when(status){
   }catch(e:Exception){note=e.message}
  }
   Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp)){
+  Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
   PageHeader(if(agent==null)s("الراوتر","AI Router") else s("عقل الإيجنت","Agent brain"),back)
   DsHero(s("إيه ده؟","WHAT IS THIS?"),if(agent==null)s("اختار الذكاء اللي بيشغّل الفريق","Pick the AI that powers your team") else s("اختار الذكاء بتاع "+agent.name,"Pick the AI for "+agent.name),
    s("الراوتر بيحدد أنهي مزود (OpenAI أو Gemini أو Groq أو DeepSeek) يجاوب. اللي تختاره هو اللي هيتستخدم فعلاً، ولو فشل هتشوف السبب الحقيقي. لو مختارتش حاجة، النظام بيجرب المتاح تلقائي.","The router decides which provider answers. The one you pick is the one used, and if it fails you see the real reason. With no choice, the system tries what is available."))
@@ -1803,7 +1804,8 @@ private fun taskStatusColor(status:String):Color=when(status){
    }
   }
   if(note!=null)Text(note!!,color=if(configured.isEmpty())Ds.warn else Ds.danger,style=MaterialTheme.typography.bodySmall)
-  Spacer(Modifier.weight(1f))
+  Spacer(Modifier.height(8.dp))
+  }
   Button({scope.launch{busy=true;try{ApiClient.request("POST","/v1/router",JSONObject().put("provider",chosen).put("agentId",agent?.id?: "*"),token);note=s("تم حفظ العقل المحدد","Selected brain saved")}catch(e:Exception){note=e.message};busy=false}},Modifier.fillMaxWidth().height(52.dp),enabled=!busy&&chosen in configured,shape=RoundedCornerShape(14.dp)){
    Text(if(busy)s("جارٍ الحفظ...","SAVING...") else s("حفظ الاختيار","SAVE SELECTION"))
   }
